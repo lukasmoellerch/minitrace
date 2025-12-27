@@ -1,0 +1,4 @@
+{
+  "dockerfile": "Dockerfile",
+  "install": "bash install.sh"
+}
