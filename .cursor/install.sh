@@ -1,7 +1,14 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# This script lives in `.cursor/`; the repo root is one directory up.
+# Prefer git if available (handles symlinks / different layouts), otherwise fall back.
+if command -v git >/dev/null 2>&1; then
+  ROOT_DIR="$(git -C "$SCRIPT_DIR" rev-parse --show-toplevel)"
+else
+  ROOT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
+fi
 
 have() { command -v "$1" >/dev/null 2>&1; }
 
@@ -36,6 +43,12 @@ if have apt-get; then
       binaryen
     $SUDO rm -rf /var/lib/apt/lists/*
   fi
+fi
+
+# Sanity check we’re in the expected repo layout.
+if [[ ! -d "$ROOT_DIR/crates/frontend" || ! -d "$ROOT_DIR/crates/backend" ]]; then
+  echo "error: expected crates at $ROOT_DIR/crates (did you run from the repo checkout?)" >&2
+  exit 1
 fi
 
 # If Rust isn't present, install it.
