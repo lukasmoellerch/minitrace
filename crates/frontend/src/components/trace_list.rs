@@ -25,7 +25,10 @@ pub fn trace_list_view(props: &TraceListProps) -> Html {
     let on_input = {
         let on_search_input = props.on_search_input.clone();
         Callback::from(move |e: InputEvent| {
-            if let Some(input) = e.target().and_then(|t| t.dyn_into::<HtmlInputElement>().ok()) {
+            if let Some(input) = e
+                .target()
+                .and_then(|t| t.dyn_into::<HtmlInputElement>().ok())
+            {
                 on_search_input.emit(input.value());
             }
         })

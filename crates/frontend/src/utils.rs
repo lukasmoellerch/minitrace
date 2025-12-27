@@ -61,7 +61,10 @@ pub fn build_flame_rows(spans: &[Span], trace_start: u64, _trace_end: u64) -> Ve
     for span in sorted {
         let mut placed = false;
         for row in &mut rows {
-            let last_end = row.last().map(|s| s.end_time_unix_nano).unwrap_or(trace_start);
+            let last_end = row
+                .last()
+                .map(|s| s.end_time_unix_nano)
+                .unwrap_or(trace_start);
             if span.start_time_unix_nano >= last_end {
                 row.push(span.clone());
                 placed = true;
@@ -158,12 +161,12 @@ pub fn find_span_at(
     // Must match top_padding (16.0) + 30.0 from draw_timeline
     let top_padding = 16.0;
     let spans_y_start = top_padding + 30.0;
-    
+
     // Don't allow clicking in the header area
     if y < spans_y_start {
         return None;
     }
-    
+
     // Account for scroll offset when calculating row index
     let row_idx = ((y - spans_y_start + scroll_y) / row_height).floor() as i64;
     if row_idx < 0 || row_idx as usize >= rows.len() {
