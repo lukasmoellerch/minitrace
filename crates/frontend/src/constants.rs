@@ -4,9 +4,11 @@ pub const API_BASE: &str = "http://127.0.0.1:3000/api";
 pub const BG_PRIMARY: &str = "#1a1a1a";
 pub const BG_SECONDARY: &str = "#252525";
 pub const BG_HOVER: &str = "#333333";
+pub const BG_FOCUS: &str = "#2a3a4a";
 pub const TEXT_PRIMARY: &str = "#d4d4d4";
 pub const TEXT_SECONDARY: &str = "#808080";
 pub const ERROR_COLOR: &str = "#e85d5d";
+pub const FOCUS_RING_COLOR: &str = "#5a9bd5";
 
 // Service color palette (distinct, saturated colors)
 pub const SERVICE_COLORS: &[&str] = &[
