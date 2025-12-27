@@ -7,12 +7,12 @@ use axum::{
     routing::{get, post},
     Json, Router,
 };
-use rust_embed::Embed;
-use rand::Rng;
-use serde::Deserialize;
 use opentelemetry::trace::TracerProvider;
 use opentelemetry_otlp::WithExportConfig;
 use opentelemetry_sdk::{trace::TracerProvider as SdkTracerProvider, Resource};
+use rand::Rng;
+use rust_embed::Embed;
+use serde::Deserialize;
 use shared::{Span, SpanAttribute, SpanStatus, Trace};
 use std::{
     collections::HashMap,
@@ -70,7 +70,9 @@ async fn serve_static(uri: Uri) -> impl IntoResponse {
                     .unwrap(),
                 None => Response::builder()
                     .status(StatusCode::NOT_FOUND)
-                    .body(Body::from("Frontend not found. Build with: cd crates/frontend && trunk build"))
+                    .body(Body::from(
+                        "Frontend not found. Build with: cd crates/frontend && trunk build",
+                    ))
                     .unwrap(),
             }
         }
@@ -129,7 +131,7 @@ async fn main() {
             let method = request.method().as_str();
             let uri = request.uri().path();
             let version = format!("{:?}", request.version());
-            
+
             info_span!(
                 "http_request",
                 http.method = %method,
@@ -149,16 +151,21 @@ async fn main() {
         .on_response(
             DefaultOnResponse::new()
                 .level(Level::INFO)
-                .include_headers(true)
+                .include_headers(true),
         )
-        .on_failure(|error: ServerErrorsFailureClass, _latency: Duration, _span: &TracingSpan| {
-            tracing::error!(error = %error, "request failed");
-        });
+        .on_failure(
+            |error: ServerErrorsFailureClass, _latency: Duration, _span: &TracingSpan| {
+                tracing::error!(error = %error, "request failed");
+            },
+        );
 
     let app = Router::new()
         // Trace API (for frontend)
         .route("/api/traces", get(list_traces))
-        .route("/api/traces/{trace_id}", get(get_trace).delete(delete_trace))
+        .route(
+            "/api/traces/{trace_id}",
+            get(get_trace).delete(delete_trace),
+        )
         .route("/api/traces", axum::routing::delete(clear_traces))
         // Demo traces endpoint
         .route("/api/demo-traces", post(generate_demo_traces))
@@ -202,7 +209,7 @@ async fn list_traces(
 ) -> Json<Vec<Trace>> {
     // Read from store
     let traces = read_traces_from_store(&state).await;
-    
+
     // Filter if search query provided
     let filtered = if let Some(ref q) = query.q {
         if q.is_empty() {
@@ -213,10 +220,10 @@ async fn list_traces(
     } else {
         traces
     };
-    
+
     // Sort
     let sorted = sort_traces(filtered).await;
-    
+
     info!(count = sorted.len(), "returning traces");
     Json(sorted)
 }
@@ -239,7 +246,7 @@ async fn sort_traces(mut traces: Vec<Trace>) -> Vec<Trace> {
 #[instrument(name = "filter_traces", skip_all, fields(otel.kind = "internal"))]
 async fn filter_traces(traces: Vec<Trace>, query: &str) -> Vec<Trace> {
     let query_lower = query.to_lowercase();
-    
+
     traces
         .into_iter()
         .filter(|trace| {
@@ -253,7 +260,7 @@ async fn filter_traces(traces: Vec<Trace>, query: &str) -> Vec<Trace> {
             if trace.trace_id.to_lowercase().contains(&query_lower) {
                 return true;
             }
-            
+
             // Check individual spans
             for span in &trace.spans {
                 if span.name.to_lowercase().contains(&query_lower) {
@@ -265,7 +272,7 @@ async fn filter_traces(traces: Vec<Trace>, query: &str) -> Vec<Trace> {
                 if span.span_id.to_lowercase().contains(&query_lower) {
                     return true;
                 }
-                
+
                 // Check span attributes
                 for attr in &span.attributes {
                     if attr.key.to_lowercase().contains(&query_lower) {
@@ -276,7 +283,7 @@ async fn filter_traces(traces: Vec<Trace>, query: &str) -> Vec<Trace> {
                     }
                 }
             }
-            
+
             false
         })
         .collect()
@@ -288,9 +295,9 @@ async fn get_trace(
     Path(trace_id): Path<String>,
 ) -> Result<Json<Trace>, StatusCode> {
     info!(trace_id = %trace_id, "fetching trace");
-    
+
     let result = fetch_single_trace(&state, &trace_id).await;
-    
+
     match result {
         Some(trace) => {
             info!(spans = trace.span_count, "trace found");
@@ -306,7 +313,9 @@ async fn get_trace(
 #[instrument(name = "fetch_trace", skip(state), fields(otel.kind = "internal"))]
 async fn fetch_single_trace(state: &AppState, trace_id: &str) -> Option<Trace> {
     let store = state.traces.read().unwrap();
-    store.get(trace_id).map(|spans| build_trace(trace_id, spans))
+    store
+        .get(trace_id)
+        .map(|spans| build_trace(trace_id, spans))
 }
 
 #[instrument(name = "delete_trace", skip(state), fields(otel.kind = "internal"))]
@@ -492,10 +501,22 @@ fn generate_api_gateway_trace() -> Vec<Span> {
             end_time_unix_nano: start + ms_to_nanos(145),
             status: SpanStatus::Ok,
             attributes: vec![
-                SpanAttribute { key: "http.method".to_string(), value: "POST".to_string() },
-                SpanAttribute { key: "http.url".to_string(), value: "/api/users".to_string() },
-                SpanAttribute { key: "http.status_code".to_string(), value: "201".to_string() },
-                SpanAttribute { key: "http.user_agent".to_string(), value: "Mozilla/5.0".to_string() },
+                SpanAttribute {
+                    key: "http.method".to_string(),
+                    value: "POST".to_string(),
+                },
+                SpanAttribute {
+                    key: "http.url".to_string(),
+                    value: "/api/users".to_string(),
+                },
+                SpanAttribute {
+                    key: "http.status_code".to_string(),
+                    value: "201".to_string(),
+                },
+                SpanAttribute {
+                    key: "http.user_agent".to_string(),
+                    value: "Mozilla/5.0".to_string(),
+                },
             ],
         },
         Span {
@@ -508,8 +529,14 @@ fn generate_api_gateway_trace() -> Vec<Span> {
             end_time_unix_nano: start + ms_to_nanos(25),
             status: SpanStatus::Ok,
             attributes: vec![
-                SpanAttribute { key: "auth.method".to_string(), value: "JWT".to_string() },
-                SpanAttribute { key: "auth.user_id".to_string(), value: "usr_12345".to_string() },
+                SpanAttribute {
+                    key: "auth.method".to_string(),
+                    value: "JWT".to_string(),
+                },
+                SpanAttribute {
+                    key: "auth.user_id".to_string(),
+                    value: "usr_12345".to_string(),
+                },
             ],
         },
         Span {
@@ -522,8 +549,14 @@ fn generate_api_gateway_trace() -> Vec<Span> {
             end_time_unix_nano: start + ms_to_nanos(120),
             status: SpanStatus::Ok,
             attributes: vec![
-                SpanAttribute { key: "user.email".to_string(), value: "new@example.com".to_string() },
-                SpanAttribute { key: "db.operation".to_string(), value: "INSERT".to_string() },
+                SpanAttribute {
+                    key: "user.email".to_string(),
+                    value: "new@example.com".to_string(),
+                },
+                SpanAttribute {
+                    key: "db.operation".to_string(),
+                    value: "INSERT".to_string(),
+                },
             ],
         },
         Span {
@@ -535,9 +568,10 @@ fn generate_api_gateway_trace() -> Vec<Span> {
             start_time_unix_nano: start + ms_to_nanos(125),
             end_time_unix_nano: start + ms_to_nanos(140),
             status: SpanStatus::Ok,
-            attributes: vec![
-                SpanAttribute { key: "response.size_bytes".to_string(), value: "1024".to_string() },
-            ],
+            attributes: vec![SpanAttribute {
+                key: "response.size_bytes".to_string(),
+                value: "1024".to_string(),
+            }],
         },
     ]
 }
@@ -564,8 +598,14 @@ fn generate_database_trace() -> Vec<Span> {
             end_time_unix_nano: start + ms_to_nanos(350),
             status: SpanStatus::Ok,
             attributes: vec![
-                SpanAttribute { key: "http.method".to_string(), value: "GET".to_string() },
-                SpanAttribute { key: "report.type".to_string(), value: "monthly".to_string() },
+                SpanAttribute {
+                    key: "http.method".to_string(),
+                    value: "GET".to_string(),
+                },
+                SpanAttribute {
+                    key: "report.type".to_string(),
+                    value: "monthly".to_string(),
+                },
             ],
         },
         Span {
@@ -578,9 +618,18 @@ fn generate_database_trace() -> Vec<Span> {
             end_time_unix_nano: start + ms_to_nanos(95),
             status: SpanStatus::Ok,
             attributes: vec![
-                SpanAttribute { key: "db.system".to_string(), value: "postgresql".to_string() },
-                SpanAttribute { key: "db.statement".to_string(), value: "SELECT * FROM orders WHERE created_at > $1".to_string() },
-                SpanAttribute { key: "db.rows_affected".to_string(), value: "1542".to_string() },
+                SpanAttribute {
+                    key: "db.system".to_string(),
+                    value: "postgresql".to_string(),
+                },
+                SpanAttribute {
+                    key: "db.statement".to_string(),
+                    value: "SELECT * FROM orders WHERE created_at > $1".to_string(),
+                },
+                SpanAttribute {
+                    key: "db.rows_affected".to_string(),
+                    value: "1542".to_string(),
+                },
             ],
         },
         Span {
@@ -593,9 +642,18 @@ fn generate_database_trace() -> Vec<Span> {
             end_time_unix_nano: start + ms_to_nanos(180),
             status: SpanStatus::Ok,
             attributes: vec![
-                SpanAttribute { key: "db.system".to_string(), value: "postgresql".to_string() },
-                SpanAttribute { key: "db.statement".to_string(), value: "SELECT id, name FROM customers WHERE id = ANY($1)".to_string() },
-                SpanAttribute { key: "db.rows_affected".to_string(), value: "328".to_string() },
+                SpanAttribute {
+                    key: "db.system".to_string(),
+                    value: "postgresql".to_string(),
+                },
+                SpanAttribute {
+                    key: "db.statement".to_string(),
+                    value: "SELECT id, name FROM customers WHERE id = ANY($1)".to_string(),
+                },
+                SpanAttribute {
+                    key: "db.rows_affected".to_string(),
+                    value: "328".to_string(),
+                },
             ],
         },
         Span {
@@ -608,8 +666,14 @@ fn generate_database_trace() -> Vec<Span> {
             end_time_unix_nano: start + ms_to_nanos(290),
             status: SpanStatus::Ok,
             attributes: vec![
-                SpanAttribute { key: "db.system".to_string(), value: "clickhouse".to_string() },
-                SpanAttribute { key: "db.statement".to_string(), value: "SELECT sum(amount), count(*) FROM metrics GROUP BY day".to_string() },
+                SpanAttribute {
+                    key: "db.system".to_string(),
+                    value: "clickhouse".to_string(),
+                },
+                SpanAttribute {
+                    key: "db.statement".to_string(),
+                    value: "SELECT sum(amount), count(*) FROM metrics GROUP BY day".to_string(),
+                },
             ],
         },
         Span {
@@ -622,9 +686,18 @@ fn generate_database_trace() -> Vec<Span> {
             end_time_unix_nano: start + ms_to_nanos(310),
             status: SpanStatus::Ok,
             attributes: vec![
-                SpanAttribute { key: "db.system".to_string(), value: "redis".to_string() },
-                SpanAttribute { key: "db.operation".to_string(), value: "SETEX".to_string() },
-                SpanAttribute { key: "cache.ttl_seconds".to_string(), value: "3600".to_string() },
+                SpanAttribute {
+                    key: "db.system".to_string(),
+                    value: "redis".to_string(),
+                },
+                SpanAttribute {
+                    key: "db.operation".to_string(),
+                    value: "SETEX".to_string(),
+                },
+                SpanAttribute {
+                    key: "cache.ttl_seconds".to_string(),
+                    value: "3600".to_string(),
+                },
             ],
         },
     ]
@@ -653,8 +726,14 @@ fn generate_microservices_trace() -> Vec<Span> {
             end_time_unix_nano: start + ms_to_nanos(520),
             status: SpanStatus::Ok,
             attributes: vec![
-                SpanAttribute { key: "user.id".to_string(), value: "usr_98765".to_string() },
-                SpanAttribute { key: "cart.items_count".to_string(), value: "3".to_string() },
+                SpanAttribute {
+                    key: "user.id".to_string(),
+                    value: "usr_98765".to_string(),
+                },
+                SpanAttribute {
+                    key: "cart.items_count".to_string(),
+                    value: "3".to_string(),
+                },
             ],
         },
         Span {
@@ -667,8 +746,14 @@ fn generate_microservices_trace() -> Vec<Span> {
             end_time_unix_nano: start + ms_to_nanos(490),
             status: SpanStatus::Ok,
             attributes: vec![
-                SpanAttribute { key: "http.method".to_string(), value: "POST".to_string() },
-                SpanAttribute { key: "http.status_code".to_string(), value: "200".to_string() },
+                SpanAttribute {
+                    key: "http.method".to_string(),
+                    value: "POST".to_string(),
+                },
+                SpanAttribute {
+                    key: "http.status_code".to_string(),
+                    value: "200".to_string(),
+                },
             ],
         },
         Span {
@@ -681,8 +766,14 @@ fn generate_microservices_trace() -> Vec<Span> {
             end_time_unix_nano: start + ms_to_nanos(180),
             status: SpanStatus::Ok,
             attributes: vec![
-                SpanAttribute { key: "order.id".to_string(), value: "ord_abc123".to_string() },
-                SpanAttribute { key: "order.total".to_string(), value: "$149.99".to_string() },
+                SpanAttribute {
+                    key: "order.id".to_string(),
+                    value: "ord_abc123".to_string(),
+                },
+                SpanAttribute {
+                    key: "order.total".to_string(),
+                    value: "$149.99".to_string(),
+                },
             ],
         },
         Span {
@@ -695,8 +786,14 @@ fn generate_microservices_trace() -> Vec<Span> {
             end_time_unix_nano: start + ms_to_nanos(120),
             status: SpanStatus::Ok,
             attributes: vec![
-                SpanAttribute { key: "inventory.items".to_string(), value: "3".to_string() },
-                SpanAttribute { key: "inventory.warehouse".to_string(), value: "us-west-2".to_string() },
+                SpanAttribute {
+                    key: "inventory.items".to_string(),
+                    value: "3".to_string(),
+                },
+                SpanAttribute {
+                    key: "inventory.warehouse".to_string(),
+                    value: "us-west-2".to_string(),
+                },
             ],
         },
         Span {
@@ -709,9 +806,18 @@ fn generate_microservices_trace() -> Vec<Span> {
             end_time_unix_nano: start + ms_to_nanos(380),
             status: SpanStatus::Ok,
             attributes: vec![
-                SpanAttribute { key: "payment.provider".to_string(), value: "stripe".to_string() },
-                SpanAttribute { key: "payment.amount".to_string(), value: "14999".to_string() },
-                SpanAttribute { key: "payment.currency".to_string(), value: "USD".to_string() },
+                SpanAttribute {
+                    key: "payment.provider".to_string(),
+                    value: "stripe".to_string(),
+                },
+                SpanAttribute {
+                    key: "payment.amount".to_string(),
+                    value: "14999".to_string(),
+                },
+                SpanAttribute {
+                    key: "payment.currency".to_string(),
+                    value: "USD".to_string(),
+                },
             ],
         },
         Span {
@@ -724,8 +830,14 @@ fn generate_microservices_trace() -> Vec<Span> {
             end_time_unix_nano: start + ms_to_nanos(470),
             status: SpanStatus::Ok,
             attributes: vec![
-                SpanAttribute { key: "notification.type".to_string(), value: "email".to_string() },
-                SpanAttribute { key: "notification.template".to_string(), value: "order_confirmation".to_string() },
+                SpanAttribute {
+                    key: "notification.type".to_string(),
+                    value: "email".to_string(),
+                },
+                SpanAttribute {
+                    key: "notification.template".to_string(),
+                    value: "order_confirmation".to_string(),
+                },
             ],
         },
     ]
@@ -752,9 +864,18 @@ fn generate_error_trace() -> Vec<Span> {
             end_time_unix_nano: start + ms_to_nanos(85),
             status: SpanStatus::Error,
             attributes: vec![
-                SpanAttribute { key: "http.method".to_string(), value: "PUT".to_string() },
-                SpanAttribute { key: "http.status_code".to_string(), value: "500".to_string() },
-                SpanAttribute { key: "error".to_string(), value: "true".to_string() },
+                SpanAttribute {
+                    key: "http.method".to_string(),
+                    value: "PUT".to_string(),
+                },
+                SpanAttribute {
+                    key: "http.status_code".to_string(),
+                    value: "500".to_string(),
+                },
+                SpanAttribute {
+                    key: "error".to_string(),
+                    value: "true".to_string(),
+                },
             ],
         },
         Span {
@@ -766,9 +887,10 @@ fn generate_error_trace() -> Vec<Span> {
             start_time_unix_nano: start + ms_to_nanos(5),
             end_time_unix_nano: start + ms_to_nanos(15),
             status: SpanStatus::Ok,
-            attributes: vec![
-                SpanAttribute { key: "validation.passed".to_string(), value: "true".to_string() },
-            ],
+            attributes: vec![SpanAttribute {
+                key: "validation.passed".to_string(),
+                value: "true".to_string(),
+            }],
         },
         Span {
             trace_id: trace_id.clone(),
@@ -780,9 +902,18 @@ fn generate_error_trace() -> Vec<Span> {
             end_time_unix_nano: start + ms_to_nanos(80),
             status: SpanStatus::Error,
             attributes: vec![
-                SpanAttribute { key: "error".to_string(), value: "true".to_string() },
-                SpanAttribute { key: "exception.type".to_string(), value: "DatabaseException".to_string() },
-                SpanAttribute { key: "exception.message".to_string(), value: "Connection timeout after 50ms".to_string() },
+                SpanAttribute {
+                    key: "error".to_string(),
+                    value: "true".to_string(),
+                },
+                SpanAttribute {
+                    key: "exception.type".to_string(),
+                    value: "DatabaseException".to_string(),
+                },
+                SpanAttribute {
+                    key: "exception.message".to_string(),
+                    value: "Connection timeout after 50ms".to_string(),
+                },
             ],
         },
         Span {
@@ -795,10 +926,22 @@ fn generate_error_trace() -> Vec<Span> {
             end_time_unix_nano: start + ms_to_nanos(75),
             status: SpanStatus::Error,
             attributes: vec![
-                SpanAttribute { key: "db.system".to_string(), value: "postgresql".to_string() },
-                SpanAttribute { key: "db.statement".to_string(), value: "UPDATE products SET name = $1 WHERE id = $2".to_string() },
-                SpanAttribute { key: "error".to_string(), value: "true".to_string() },
-                SpanAttribute { key: "exception.message".to_string(), value: "FATAL: too many connections for role \"app_user\"".to_string() },
+                SpanAttribute {
+                    key: "db.system".to_string(),
+                    value: "postgresql".to_string(),
+                },
+                SpanAttribute {
+                    key: "db.statement".to_string(),
+                    value: "UPDATE products SET name = $1 WHERE id = $2".to_string(),
+                },
+                SpanAttribute {
+                    key: "error".to_string(),
+                    value: "true".to_string(),
+                },
+                SpanAttribute {
+                    key: "exception.message".to_string(),
+                    value: "FATAL: too many connections for role \"app_user\"".to_string(),
+                },
             ],
         },
     ]
@@ -826,9 +969,18 @@ fn generate_async_job_trace() -> Vec<Span> {
             end_time_unix_nano: start + ms_to_nanos(2500),
             status: SpanStatus::Ok,
             attributes: vec![
-                SpanAttribute { key: "job.id".to_string(), value: "job_xyz789".to_string() },
-                SpanAttribute { key: "job.type".to_string(), value: "video_transcode".to_string() },
-                SpanAttribute { key: "job.priority".to_string(), value: "high".to_string() },
+                SpanAttribute {
+                    key: "job.id".to_string(),
+                    value: "job_xyz789".to_string(),
+                },
+                SpanAttribute {
+                    key: "job.type".to_string(),
+                    value: "video_transcode".to_string(),
+                },
+                SpanAttribute {
+                    key: "job.priority".to_string(),
+                    value: "high".to_string(),
+                },
             ],
         },
         Span {
@@ -841,9 +993,18 @@ fn generate_async_job_trace() -> Vec<Span> {
             end_time_unix_nano: start + ms_to_nanos(450),
             status: SpanStatus::Ok,
             attributes: vec![
-                SpanAttribute { key: "s3.bucket".to_string(), value: "uploads-raw".to_string() },
-                SpanAttribute { key: "s3.key".to_string(), value: "videos/input.mp4".to_string() },
-                SpanAttribute { key: "s3.bytes".to_string(), value: "52428800".to_string() },
+                SpanAttribute {
+                    key: "s3.bucket".to_string(),
+                    value: "uploads-raw".to_string(),
+                },
+                SpanAttribute {
+                    key: "s3.key".to_string(),
+                    value: "videos/input.mp4".to_string(),
+                },
+                SpanAttribute {
+                    key: "s3.bytes".to_string(),
+                    value: "52428800".to_string(),
+                },
             ],
         },
         Span {
@@ -856,10 +1017,22 @@ fn generate_async_job_trace() -> Vec<Span> {
             end_time_unix_nano: start + ms_to_nanos(1800),
             status: SpanStatus::Ok,
             attributes: vec![
-                SpanAttribute { key: "video.input_format".to_string(), value: "mp4".to_string() },
-                SpanAttribute { key: "video.output_format".to_string(), value: "webm".to_string() },
-                SpanAttribute { key: "video.resolution".to_string(), value: "1920x1080".to_string() },
-                SpanAttribute { key: "video.duration_seconds".to_string(), value: "127".to_string() },
+                SpanAttribute {
+                    key: "video.input_format".to_string(),
+                    value: "mp4".to_string(),
+                },
+                SpanAttribute {
+                    key: "video.output_format".to_string(),
+                    value: "webm".to_string(),
+                },
+                SpanAttribute {
+                    key: "video.resolution".to_string(),
+                    value: "1920x1080".to_string(),
+                },
+                SpanAttribute {
+                    key: "video.duration_seconds".to_string(),
+                    value: "127".to_string(),
+                },
             ],
         },
         Span {
@@ -872,9 +1045,18 @@ fn generate_async_job_trace() -> Vec<Span> {
             end_time_unix_nano: start + ms_to_nanos(2300),
             status: SpanStatus::Ok,
             attributes: vec![
-                SpanAttribute { key: "s3.bucket".to_string(), value: "uploads-processed".to_string() },
-                SpanAttribute { key: "s3.key".to_string(), value: "videos/output.webm".to_string() },
-                SpanAttribute { key: "s3.bytes".to_string(), value: "41943040".to_string() },
+                SpanAttribute {
+                    key: "s3.bucket".to_string(),
+                    value: "uploads-processed".to_string(),
+                },
+                SpanAttribute {
+                    key: "s3.key".to_string(),
+                    value: "videos/output.webm".to_string(),
+                },
+                SpanAttribute {
+                    key: "s3.bytes".to_string(),
+                    value: "41943040".to_string(),
+                },
             ],
         },
         Span {
@@ -886,9 +1068,10 @@ fn generate_async_job_trace() -> Vec<Span> {
             start_time_unix_nano: start + ms_to_nanos(2350),
             end_time_unix_nano: start + ms_to_nanos(2450),
             status: SpanStatus::Ok,
-            attributes: vec![
-                SpanAttribute { key: "cleanup.files_deleted".to_string(), value: "3".to_string() },
-            ],
+            attributes: vec![SpanAttribute {
+                key: "cleanup.files_deleted".to_string(),
+                value: "3".to_string(),
+            }],
         },
     ]
 }
@@ -917,9 +1100,18 @@ fn generate_cache_trace() -> Vec<Span> {
             end_time_unix_nano: start + ms_to_nanos(if cache_hit { 25 } else { 120 }),
             status: SpanStatus::Ok,
             attributes: vec![
-                SpanAttribute { key: "http.method".to_string(), value: "GET".to_string() },
-                SpanAttribute { key: "http.status_code".to_string(), value: "200".to_string() },
-                SpanAttribute { key: "cache.hit".to_string(), value: cache_hit.to_string() },
+                SpanAttribute {
+                    key: "http.method".to_string(),
+                    value: "GET".to_string(),
+                },
+                SpanAttribute {
+                    key: "http.status_code".to_string(),
+                    value: "200".to_string(),
+                },
+                SpanAttribute {
+                    key: "cache.hit".to_string(),
+                    value: cache_hit.to_string(),
+                },
             ],
         },
         Span {
@@ -932,10 +1124,22 @@ fn generate_cache_trace() -> Vec<Span> {
             end_time_unix_nano: start + ms_to_nanos(8),
             status: SpanStatus::Ok,
             attributes: vec![
-                SpanAttribute { key: "db.system".to_string(), value: "redis".to_string() },
-                SpanAttribute { key: "db.operation".to_string(), value: "GET".to_string() },
-                SpanAttribute { key: "cache.key".to_string(), value: "product:12345".to_string() },
-                SpanAttribute { key: "cache.hit".to_string(), value: cache_hit.to_string() },
+                SpanAttribute {
+                    key: "db.system".to_string(),
+                    value: "redis".to_string(),
+                },
+                SpanAttribute {
+                    key: "db.operation".to_string(),
+                    value: "GET".to_string(),
+                },
+                SpanAttribute {
+                    key: "cache.key".to_string(),
+                    value: "product:12345".to_string(),
+                },
+                SpanAttribute {
+                    key: "cache.hit".to_string(),
+                    value: cache_hit.to_string(),
+                },
             ],
         },
     ];
@@ -951,8 +1155,14 @@ fn generate_cache_trace() -> Vec<Span> {
             end_time_unix_nano: start + ms_to_nanos(85),
             status: SpanStatus::Ok,
             attributes: vec![
-                SpanAttribute { key: "db.system".to_string(), value: "postgresql".to_string() },
-                SpanAttribute { key: "db.statement".to_string(), value: "SELECT * FROM products WHERE id = $1".to_string() },
+                SpanAttribute {
+                    key: "db.system".to_string(),
+                    value: "postgresql".to_string(),
+                },
+                SpanAttribute {
+                    key: "db.statement".to_string(),
+                    value: "SELECT * FROM products WHERE id = $1".to_string(),
+                },
             ],
         });
         spans.push(Span {
@@ -965,10 +1175,22 @@ fn generate_cache_trace() -> Vec<Span> {
             end_time_unix_nano: start + ms_to_nanos(110),
             status: SpanStatus::Ok,
             attributes: vec![
-                SpanAttribute { key: "db.system".to_string(), value: "redis".to_string() },
-                SpanAttribute { key: "db.operation".to_string(), value: "SETEX".to_string() },
-                SpanAttribute { key: "cache.key".to_string(), value: "product:12345".to_string() },
-                SpanAttribute { key: "cache.ttl_seconds".to_string(), value: "300".to_string() },
+                SpanAttribute {
+                    key: "db.system".to_string(),
+                    value: "redis".to_string(),
+                },
+                SpanAttribute {
+                    key: "db.operation".to_string(),
+                    value: "SETEX".to_string(),
+                },
+                SpanAttribute {
+                    key: "cache.key".to_string(),
+                    value: "product:12345".to_string(),
+                },
+                SpanAttribute {
+                    key: "cache.ttl_seconds".to_string(),
+                    value: "300".to_string(),
+                },
             ],
         });
     }
@@ -1006,9 +1228,18 @@ fn generate_complex_trace() -> Vec<Span> {
             end_time_unix_nano: start + ms_to_nanos(750),
             status: SpanStatus::Ok,
             attributes: vec![
-                SpanAttribute { key: "http.method".to_string(), value: "POST".to_string() },
-                SpanAttribute { key: "http.status_code".to_string(), value: "201".to_string() },
-                SpanAttribute { key: "orders.count".to_string(), value: "15".to_string() },
+                SpanAttribute {
+                    key: "http.method".to_string(),
+                    value: "POST".to_string(),
+                },
+                SpanAttribute {
+                    key: "http.status_code".to_string(),
+                    value: "201".to_string(),
+                },
+                SpanAttribute {
+                    key: "orders.count".to_string(),
+                    value: "15".to_string(),
+                },
             ],
         },
         Span {
@@ -1032,8 +1263,14 @@ fn generate_complex_trace() -> Vec<Span> {
             end_time_unix_nano: start + ms_to_nanos(20),
             status: SpanStatus::Ok,
             attributes: vec![
-                SpanAttribute { key: "auth.claims.sub".to_string(), value: "user_123".to_string() },
-                SpanAttribute { key: "auth.claims.role".to_string(), value: "admin".to_string() },
+                SpanAttribute {
+                    key: "auth.claims.sub".to_string(),
+                    value: "user_123".to_string(),
+                },
+                SpanAttribute {
+                    key: "auth.claims.role".to_string(),
+                    value: "admin".to_string(),
+                },
             ],
         },
         Span {
@@ -1046,8 +1283,14 @@ fn generate_complex_trace() -> Vec<Span> {
             end_time_unix_nano: start + ms_to_nanos(40),
             status: SpanStatus::Ok,
             attributes: vec![
-                SpanAttribute { key: "rate_limit.bucket".to_string(), value: "api_write".to_string() },
-                SpanAttribute { key: "rate_limit.remaining".to_string(), value: "47".to_string() },
+                SpanAttribute {
+                    key: "rate_limit.bucket".to_string(),
+                    value: "api_write".to_string(),
+                },
+                SpanAttribute {
+                    key: "rate_limit.remaining".to_string(),
+                    value: "47".to_string(),
+                },
             ],
         },
         Span {
@@ -1070,9 +1313,10 @@ fn generate_complex_trace() -> Vec<Span> {
             start_time_unix_nano: start + ms_to_nanos(55),
             end_time_unix_nano: start + ms_to_nanos(100),
             status: SpanStatus::Ok,
-            attributes: vec![
-                SpanAttribute { key: "validation.rules_checked".to_string(), value: "12".to_string() },
-            ],
+            attributes: vec![SpanAttribute {
+                key: "validation.rules_checked".to_string(),
+                value: "12".to_string(),
+            }],
         },
         Span {
             trace_id: trace_id.clone(),
@@ -1095,9 +1339,18 @@ fn generate_complex_trace() -> Vec<Span> {
             end_time_unix_nano: start + ms_to_nanos(200),
             status: SpanStatus::Ok,
             attributes: vec![
-                SpanAttribute { key: "db.system".to_string(), value: "postgresql".to_string() },
-                SpanAttribute { key: "db.statement".to_string(), value: "SELECT * FROM products WHERE id = ANY($1)".to_string() },
-                SpanAttribute { key: "db.rows_affected".to_string(), value: "15".to_string() },
+                SpanAttribute {
+                    key: "db.system".to_string(),
+                    value: "postgresql".to_string(),
+                },
+                SpanAttribute {
+                    key: "db.statement".to_string(),
+                    value: "SELECT * FROM products WHERE id = ANY($1)".to_string(),
+                },
+                SpanAttribute {
+                    key: "db.rows_affected".to_string(),
+                    value: "15".to_string(),
+                },
             ],
         },
         Span {
@@ -1110,8 +1363,14 @@ fn generate_complex_trace() -> Vec<Span> {
             end_time_unix_nano: start + ms_to_nanos(310),
             status: SpanStatus::Ok,
             attributes: vec![
-                SpanAttribute { key: "pricing.tier".to_string(), value: "enterprise".to_string() },
-                SpanAttribute { key: "pricing.discount_applied".to_string(), value: "15%".to_string() },
+                SpanAttribute {
+                    key: "pricing.tier".to_string(),
+                    value: "enterprise".to_string(),
+                },
+                SpanAttribute {
+                    key: "pricing.discount_applied".to_string(),
+                    value: "15%".to_string(),
+                },
             ],
         },
         Span {
@@ -1123,9 +1382,10 @@ fn generate_complex_trace() -> Vec<Span> {
             start_time_unix_nano: start + ms_to_nanos(325),
             end_time_unix_nano: start + ms_to_nanos(400),
             status: SpanStatus::Ok,
-            attributes: vec![
-                SpanAttribute { key: "transform.output_format".to_string(), value: "internal_v2".to_string() },
-            ],
+            attributes: vec![SpanAttribute {
+                key: "transform.output_format".to_string(),
+                value: "internal_v2".to_string(),
+            }],
         },
         Span {
             trace_id: trace_id.clone(),
@@ -1137,9 +1397,18 @@ fn generate_complex_trace() -> Vec<Span> {
             end_time_unix_nano: start + ms_to_nanos(580),
             status: SpanStatus::Ok,
             attributes: vec![
-                SpanAttribute { key: "db.system".to_string(), value: "postgresql".to_string() },
-                SpanAttribute { key: "db.statement".to_string(), value: "INSERT INTO orders (...) VALUES ...".to_string() },
-                SpanAttribute { key: "db.rows_affected".to_string(), value: "15".to_string() },
+                SpanAttribute {
+                    key: "db.system".to_string(),
+                    value: "postgresql".to_string(),
+                },
+                SpanAttribute {
+                    key: "db.statement".to_string(),
+                    value: "INSERT INTO orders (...) VALUES ...".to_string(),
+                },
+                SpanAttribute {
+                    key: "db.rows_affected".to_string(),
+                    value: "15".to_string(),
+                },
             ],
         },
         Span {
@@ -1152,8 +1421,14 @@ fn generate_complex_trace() -> Vec<Span> {
             end_time_unix_nano: start + ms_to_nanos(650),
             status: SpanStatus::Ok,
             attributes: vec![
-                SpanAttribute { key: "audit.action".to_string(), value: "bulk_order_create".to_string() },
-                SpanAttribute { key: "audit.actor".to_string(), value: "user_123".to_string() },
+                SpanAttribute {
+                    key: "audit.action".to_string(),
+                    value: "bulk_order_create".to_string(),
+                },
+                SpanAttribute {
+                    key: "audit.actor".to_string(),
+                    value: "user_123".to_string(),
+                },
             ],
         },
         Span {
@@ -1166,8 +1441,14 @@ fn generate_complex_trace() -> Vec<Span> {
             end_time_unix_nano: start + ms_to_nanos(740),
             status: SpanStatus::Ok,
             attributes: vec![
-                SpanAttribute { key: "response.size_bytes".to_string(), value: "4096".to_string() },
-                SpanAttribute { key: "response.format".to_string(), value: "json".to_string() },
+                SpanAttribute {
+                    key: "response.size_bytes".to_string(),
+                    value: "4096".to_string(),
+                },
+                SpanAttribute {
+                    key: "response.format".to_string(),
+                    value: "json".to_string(),
+                },
             ],
         },
     ]
@@ -1209,9 +1490,18 @@ fn generate_data_pipeline_trace() -> Vec<Span> {
             end_time_unix_nano: start + ms_to_nanos(4500),
             status: SpanStatus::Ok,
             attributes: vec![
-                SpanAttribute { key: "pipeline.id".to_string(), value: "pipe_daily_2024".to_string() },
-                SpanAttribute { key: "pipeline.records_processed".to_string(), value: "2847593".to_string() },
-                SpanAttribute { key: "pipeline.partitions".to_string(), value: "128".to_string() },
+                SpanAttribute {
+                    key: "pipeline.id".to_string(),
+                    value: "pipe_daily_2024".to_string(),
+                },
+                SpanAttribute {
+                    key: "pipeline.records_processed".to_string(),
+                    value: "2847593".to_string(),
+                },
+                SpanAttribute {
+                    key: "pipeline.partitions".to_string(),
+                    value: "128".to_string(),
+                },
             ],
         },
         // Extract phase
@@ -1225,8 +1515,14 @@ fn generate_data_pipeline_trace() -> Vec<Span> {
             end_time_unix_nano: start + ms_to_nanos(1200),
             status: SpanStatus::Ok,
             attributes: vec![
-                SpanAttribute { key: "phase".to_string(), value: "extract".to_string() },
-                SpanAttribute { key: "sources".to_string(), value: "4".to_string() },
+                SpanAttribute {
+                    key: "phase".to_string(),
+                    value: "extract".to_string(),
+                },
+                SpanAttribute {
+                    key: "sources".to_string(),
+                    value: "4".to_string(),
+                },
             ],
         },
         // Parallel S3 reads
@@ -1240,10 +1536,22 @@ fn generate_data_pipeline_trace() -> Vec<Span> {
             end_time_unix_nano: start + ms_to_nanos(850),
             status: SpanStatus::Ok,
             attributes: vec![
-                SpanAttribute { key: "s3.bucket".to_string(), value: "raw-events".to_string() },
-                SpanAttribute { key: "s3.prefix".to_string(), value: "dt=2024-01-15/".to_string() },
-                SpanAttribute { key: "s3.files_read".to_string(), value: "43".to_string() },
-                SpanAttribute { key: "s3.bytes_read".to_string(), value: "1073741824".to_string() },
+                SpanAttribute {
+                    key: "s3.bucket".to_string(),
+                    value: "raw-events".to_string(),
+                },
+                SpanAttribute {
+                    key: "s3.prefix".to_string(),
+                    value: "dt=2024-01-15/".to_string(),
+                },
+                SpanAttribute {
+                    key: "s3.files_read".to_string(),
+                    value: "43".to_string(),
+                },
+                SpanAttribute {
+                    key: "s3.bytes_read".to_string(),
+                    value: "1073741824".to_string(),
+                },
             ],
         },
         Span {
@@ -1256,9 +1564,18 @@ fn generate_data_pipeline_trace() -> Vec<Span> {
             end_time_unix_nano: start + ms_to_nanos(920),
             status: SpanStatus::Ok,
             attributes: vec![
-                SpanAttribute { key: "s3.bucket".to_string(), value: "raw-events".to_string() },
-                SpanAttribute { key: "s3.files_read".to_string(), value: "43".to_string() },
-                SpanAttribute { key: "s3.bytes_read".to_string(), value: "987654321".to_string() },
+                SpanAttribute {
+                    key: "s3.bucket".to_string(),
+                    value: "raw-events".to_string(),
+                },
+                SpanAttribute {
+                    key: "s3.files_read".to_string(),
+                    value: "43".to_string(),
+                },
+                SpanAttribute {
+                    key: "s3.bytes_read".to_string(),
+                    value: "987654321".to_string(),
+                },
             ],
         },
         Span {
@@ -1271,9 +1588,18 @@ fn generate_data_pipeline_trace() -> Vec<Span> {
             end_time_unix_nano: start + ms_to_nanos(780),
             status: SpanStatus::Ok,
             attributes: vec![
-                SpanAttribute { key: "s3.bucket".to_string(), value: "raw-events".to_string() },
-                SpanAttribute { key: "s3.files_read".to_string(), value: "42".to_string() },
-                SpanAttribute { key: "s3.bytes_read".to_string(), value: "856432100".to_string() },
+                SpanAttribute {
+                    key: "s3.bucket".to_string(),
+                    value: "raw-events".to_string(),
+                },
+                SpanAttribute {
+                    key: "s3.files_read".to_string(),
+                    value: "42".to_string(),
+                },
+                SpanAttribute {
+                    key: "s3.bytes_read".to_string(),
+                    value: "856432100".to_string(),
+                },
             ],
         },
         Span {
@@ -1286,9 +1612,18 @@ fn generate_data_pipeline_trace() -> Vec<Span> {
             end_time_unix_nano: start + ms_to_nanos(1100),
             status: SpanStatus::Ok,
             attributes: vec![
-                SpanAttribute { key: "kafka.topic".to_string(), value: "events-replay".to_string() },
-                SpanAttribute { key: "kafka.consumer_group".to_string(), value: "pipeline-backfill".to_string() },
-                SpanAttribute { key: "kafka.messages".to_string(), value: "524288".to_string() },
+                SpanAttribute {
+                    key: "kafka.topic".to_string(),
+                    value: "events-replay".to_string(),
+                },
+                SpanAttribute {
+                    key: "kafka.consumer_group".to_string(),
+                    value: "pipeline-backfill".to_string(),
+                },
+                SpanAttribute {
+                    key: "kafka.messages".to_string(),
+                    value: "524288".to_string(),
+                },
             ],
         },
         // Transform phase
@@ -1302,8 +1637,14 @@ fn generate_data_pipeline_trace() -> Vec<Span> {
             end_time_unix_nano: start + ms_to_nanos(3200),
             status: SpanStatus::Ok,
             attributes: vec![
-                SpanAttribute { key: "spark.app_id".to_string(), value: "app-20240115-001".to_string() },
-                SpanAttribute { key: "spark.executors".to_string(), value: "32".to_string() },
+                SpanAttribute {
+                    key: "spark.app_id".to_string(),
+                    value: "app-20240115-001".to_string(),
+                },
+                SpanAttribute {
+                    key: "spark.executors".to_string(),
+                    value: "32".to_string(),
+                },
             ],
         },
         // Parallel parsing
@@ -1317,8 +1658,14 @@ fn generate_data_pipeline_trace() -> Vec<Span> {
             end_time_unix_nano: start + ms_to_nanos(1900),
             status: SpanStatus::Ok,
             attributes: vec![
-                SpanAttribute { key: "records.input".to_string(), value: "1200000".to_string() },
-                SpanAttribute { key: "records.valid".to_string(), value: "1198542".to_string() },
+                SpanAttribute {
+                    key: "records.input".to_string(),
+                    value: "1200000".to_string(),
+                },
+                SpanAttribute {
+                    key: "records.valid".to_string(),
+                    value: "1198542".to_string(),
+                },
             ],
         },
         Span {
@@ -1331,8 +1678,14 @@ fn generate_data_pipeline_trace() -> Vec<Span> {
             end_time_unix_nano: start + ms_to_nanos(1750),
             status: SpanStatus::Ok,
             attributes: vec![
-                SpanAttribute { key: "records.input".to_string(), value: "900000".to_string() },
-                SpanAttribute { key: "schema.version".to_string(), value: "v3.2.1".to_string() },
+                SpanAttribute {
+                    key: "records.input".to_string(),
+                    value: "900000".to_string(),
+                },
+                SpanAttribute {
+                    key: "schema.version".to_string(),
+                    value: "v3.2.1".to_string(),
+                },
             ],
         },
         Span {
@@ -1344,9 +1697,10 @@ fn generate_data_pipeline_trace() -> Vec<Span> {
             start_time_unix_nano: start + ms_to_nanos(1260),
             end_time_unix_nano: start + ms_to_nanos(1680),
             status: SpanStatus::Ok,
-            attributes: vec![
-                SpanAttribute { key: "records.input".to_string(), value: "747593".to_string() },
-            ],
+            attributes: vec![SpanAttribute {
+                key: "records.input".to_string(),
+                value: "747593".to_string(),
+            }],
         },
         Span {
             trace_id: trace_id.clone(),
@@ -1358,8 +1712,14 @@ fn generate_data_pipeline_trace() -> Vec<Span> {
             end_time_unix_nano: start + ms_to_nanos(2100),
             status: SpanStatus::Ok,
             attributes: vec![
-                SpanAttribute { key: "schema.checks".to_string(), value: "47".to_string() },
-                SpanAttribute { key: "schema.failures".to_string(), value: "0".to_string() },
+                SpanAttribute {
+                    key: "schema.checks".to_string(),
+                    value: "47".to_string(),
+                },
+                SpanAttribute {
+                    key: "schema.failures".to_string(),
+                    value: "0".to_string(),
+                },
             ],
         },
         Span {
@@ -1383,8 +1743,14 @@ fn generate_data_pipeline_trace() -> Vec<Span> {
             end_time_unix_nano: start + ms_to_nanos(2600),
             status: SpanStatus::Ok,
             attributes: vec![
-                SpanAttribute { key: "lookups".to_string(), value: "2847593".to_string() },
-                SpanAttribute { key: "cache_hit_rate".to_string(), value: "94.2%".to_string() },
+                SpanAttribute {
+                    key: "lookups".to_string(),
+                    value: "2847593".to_string(),
+                },
+                SpanAttribute {
+                    key: "cache_hit_rate".to_string(),
+                    value: "94.2%".to_string(),
+                },
             ],
         },
         Span {
@@ -1397,8 +1763,14 @@ fn generate_data_pipeline_trace() -> Vec<Span> {
             end_time_unix_nano: start + ms_to_nanos(2850),
             status: SpanStatus::Ok,
             attributes: vec![
-                SpanAttribute { key: "users.matched".to_string(), value: "2134567".to_string() },
-                SpanAttribute { key: "users.anonymous".to_string(), value: "713026".to_string() },
+                SpanAttribute {
+                    key: "users.matched".to_string(),
+                    value: "2134567".to_string(),
+                },
+                SpanAttribute {
+                    key: "users.anonymous".to_string(),
+                    value: "713026".to_string(),
+                },
             ],
         },
         Span {
@@ -1410,9 +1782,10 @@ fn generate_data_pipeline_trace() -> Vec<Span> {
             start_time_unix_nano: start + ms_to_nanos(2920),
             end_time_unix_nano: start + ms_to_nanos(3150),
             status: SpanStatus::Ok,
-            attributes: vec![
-                SpanAttribute { key: "aggregations".to_string(), value: "daily,hourly,by_country,by_device".to_string() },
-            ],
+            attributes: vec![SpanAttribute {
+                key: "aggregations".to_string(),
+                value: "daily,hourly,by_country,by_device".to_string(),
+            }],
         },
         // Load phase
         Span {
@@ -1436,9 +1809,18 @@ fn generate_data_pipeline_trace() -> Vec<Span> {
             end_time_unix_nano: start + ms_to_nanos(4100),
             status: SpanStatus::Ok,
             attributes: vec![
-                SpanAttribute { key: "snowflake.warehouse".to_string(), value: "ANALYTICS_WH".to_string() },
-                SpanAttribute { key: "snowflake.table".to_string(), value: "EVENTS_FACT".to_string() },
-                SpanAttribute { key: "rows_inserted".to_string(), value: "2847593".to_string() },
+                SpanAttribute {
+                    key: "snowflake.warehouse".to_string(),
+                    value: "ANALYTICS_WH".to_string(),
+                },
+                SpanAttribute {
+                    key: "snowflake.table".to_string(),
+                    value: "EVENTS_FACT".to_string(),
+                },
+                SpanAttribute {
+                    key: "rows_inserted".to_string(),
+                    value: "2847593".to_string(),
+                },
             ],
         },
         Span {
@@ -1450,9 +1832,10 @@ fn generate_data_pipeline_trace() -> Vec<Span> {
             start_time_unix_nano: start + ms_to_nanos(4120),
             end_time_unix_nano: start + ms_to_nanos(4300),
             status: SpanStatus::Ok,
-            attributes: vec![
-                SpanAttribute { key: "cache.keys_updated".to_string(), value: "256".to_string() },
-            ],
+            attributes: vec![SpanAttribute {
+                key: "cache.keys_updated".to_string(),
+                value: "256".to_string(),
+            }],
         },
         Span {
             trace_id: trace_id.clone(),
@@ -1464,8 +1847,14 @@ fn generate_data_pipeline_trace() -> Vec<Span> {
             end_time_unix_nano: start + ms_to_nanos(4480),
             status: SpanStatus::Ok,
             attributes: vec![
-                SpanAttribute { key: "notification.channel".to_string(), value: "slack".to_string() },
-                SpanAttribute { key: "notification.recipients".to_string(), value: "#data-team".to_string() },
+                SpanAttribute {
+                    key: "notification.channel".to_string(),
+                    value: "slack".to_string(),
+                },
+                SpanAttribute {
+                    key: "notification.recipients".to_string(),
+                    value: "#data-team".to_string(),
+                },
             ],
         },
     ]
@@ -1501,11 +1890,29 @@ fn generate_distributed_saga_trace() -> Vec<Span> {
             service_name: "saga-orchestrator".to_string(),
             start_time_unix_nano: start,
             end_time_unix_nano: start + ms_to_nanos(if has_failure { 1800 } else { 1200 }),
-            status: if has_failure { SpanStatus::Error } else { SpanStatus::Ok },
+            status: if has_failure {
+                SpanStatus::Error
+            } else {
+                SpanStatus::Ok
+            },
             attributes: vec![
-                SpanAttribute { key: "saga.id".to_string(), value: "saga_ord_98765".to_string() },
-                SpanAttribute { key: "saga.type".to_string(), value: "order_fulfillment".to_string() },
-                SpanAttribute { key: "saga.outcome".to_string(), value: if has_failure { "compensated" } else { "completed" }.to_string() },
+                SpanAttribute {
+                    key: "saga.id".to_string(),
+                    value: "saga_ord_98765".to_string(),
+                },
+                SpanAttribute {
+                    key: "saga.type".to_string(),
+                    value: "order_fulfillment".to_string(),
+                },
+                SpanAttribute {
+                    key: "saga.outcome".to_string(),
+                    value: if has_failure {
+                        "compensated"
+                    } else {
+                        "completed"
+                    }
+                    .to_string(),
+                },
             ],
         },
         // Step 1: Reserve inventory
@@ -1519,10 +1926,22 @@ fn generate_distributed_saga_trace() -> Vec<Span> {
             end_time_unix_nano: start + ms_to_nanos(180),
             status: SpanStatus::Ok,
             attributes: vec![
-                SpanAttribute { key: "saga.step".to_string(), value: "1".to_string() },
-                SpanAttribute { key: "inventory.sku".to_string(), value: "SKU-12345".to_string() },
-                SpanAttribute { key: "inventory.quantity".to_string(), value: "2".to_string() },
-                SpanAttribute { key: "inventory.reservation_id".to_string(), value: "res_abc123".to_string() },
+                SpanAttribute {
+                    key: "saga.step".to_string(),
+                    value: "1".to_string(),
+                },
+                SpanAttribute {
+                    key: "inventory.sku".to_string(),
+                    value: "SKU-12345".to_string(),
+                },
+                SpanAttribute {
+                    key: "inventory.quantity".to_string(),
+                    value: "2".to_string(),
+                },
+                SpanAttribute {
+                    key: "inventory.reservation_id".to_string(),
+                    value: "res_abc123".to_string(),
+                },
             ],
         },
         Span {
@@ -1535,8 +1954,14 @@ fn generate_distributed_saga_trace() -> Vec<Span> {
             end_time_unix_nano: start + ms_to_nanos(150),
             status: SpanStatus::Ok,
             attributes: vec![
-                SpanAttribute { key: "db.system".to_string(), value: "postgresql".to_string() },
-                SpanAttribute { key: "db.operation".to_string(), value: "UPDATE".to_string() },
+                SpanAttribute {
+                    key: "db.system".to_string(),
+                    value: "postgresql".to_string(),
+                },
+                SpanAttribute {
+                    key: "db.operation".to_string(),
+                    value: "UPDATE".to_string(),
+                },
             ],
         },
         // Step 2: Reserve payment
@@ -1550,10 +1975,22 @@ fn generate_distributed_saga_trace() -> Vec<Span> {
             end_time_unix_nano: start + ms_to_nanos(550),
             status: SpanStatus::Ok,
             attributes: vec![
-                SpanAttribute { key: "saga.step".to_string(), value: "2".to_string() },
-                SpanAttribute { key: "payment.amount".to_string(), value: "299.99".to_string() },
-                SpanAttribute { key: "payment.currency".to_string(), value: "USD".to_string() },
-                SpanAttribute { key: "payment.hold_id".to_string(), value: "hold_xyz789".to_string() },
+                SpanAttribute {
+                    key: "saga.step".to_string(),
+                    value: "2".to_string(),
+                },
+                SpanAttribute {
+                    key: "payment.amount".to_string(),
+                    value: "299.99".to_string(),
+                },
+                SpanAttribute {
+                    key: "payment.currency".to_string(),
+                    value: "USD".to_string(),
+                },
+                SpanAttribute {
+                    key: "payment.hold_id".to_string(),
+                    value: "hold_xyz789".to_string(),
+                },
             ],
         },
         Span {
@@ -1565,9 +2002,10 @@ fn generate_distributed_saga_trace() -> Vec<Span> {
             start_time_unix_nano: start + ms_to_nanos(220),
             end_time_unix_nano: start + ms_to_nanos(420),
             status: SpanStatus::Ok,
-            attributes: vec![
-                SpanAttribute { key: "stripe.intent_id".to_string(), value: "pi_1234567890".to_string() },
-            ],
+            attributes: vec![SpanAttribute {
+                key: "stripe.intent_id".to_string(),
+                value: "pi_1234567890".to_string(),
+            }],
         },
         Span {
             trace_id: trace_id.clone(),
@@ -1579,9 +2017,18 @@ fn generate_distributed_saga_trace() -> Vec<Span> {
             end_time_unix_nano: start + ms_to_nanos(530),
             status: SpanStatus::Ok,
             attributes: vec![
-                SpanAttribute { key: "fraud.score".to_string(), value: "12".to_string() },
-                SpanAttribute { key: "fraud.threshold".to_string(), value: "75".to_string() },
-                SpanAttribute { key: "fraud.decision".to_string(), value: "approve".to_string() },
+                SpanAttribute {
+                    key: "fraud.score".to_string(),
+                    value: "12".to_string(),
+                },
+                SpanAttribute {
+                    key: "fraud.threshold".to_string(),
+                    value: "75".to_string(),
+                },
+                SpanAttribute {
+                    key: "fraud.decision".to_string(),
+                    value: "approve".to_string(),
+                },
             ],
         },
         // Step 3: Create shipment
@@ -1593,13 +2040,38 @@ fn generate_distributed_saga_trace() -> Vec<Span> {
             service_name: "shipping-service".to_string(),
             start_time_unix_nano: start + ms_to_nanos(570),
             end_time_unix_nano: start + ms_to_nanos(if has_failure { 850 } else { 900 }),
-            status: if has_failure { SpanStatus::Error } else { SpanStatus::Ok },
+            status: if has_failure {
+                SpanStatus::Error
+            } else {
+                SpanStatus::Ok
+            },
             attributes: vec![
-                SpanAttribute { key: "saga.step".to_string(), value: "3".to_string() },
-                SpanAttribute { key: "shipping.carrier".to_string(), value: "fedex".to_string() },
-                SpanAttribute { key: "shipping.service".to_string(), value: "ground".to_string() },
-                SpanAttribute { key: if has_failure { "error" } else { "shipping.tracking" }.to_string(), 
-                   value: if has_failure { "Carrier API timeout" } else { "794644790138" }.to_string() },
+                SpanAttribute {
+                    key: "saga.step".to_string(),
+                    value: "3".to_string(),
+                },
+                SpanAttribute {
+                    key: "shipping.carrier".to_string(),
+                    value: "fedex".to_string(),
+                },
+                SpanAttribute {
+                    key: "shipping.service".to_string(),
+                    value: "ground".to_string(),
+                },
+                SpanAttribute {
+                    key: if has_failure {
+                        "error"
+                    } else {
+                        "shipping.tracking"
+                    }
+                    .to_string(),
+                    value: if has_failure {
+                        "Carrier API timeout"
+                    } else {
+                        "794644790138"
+                    }
+                    .to_string(),
+                },
             ],
         },
         Span {
@@ -1610,11 +2082,24 @@ fn generate_distributed_saga_trace() -> Vec<Span> {
             service_name: "fedex-client".to_string(),
             start_time_unix_nano: start + ms_to_nanos(590),
             end_time_unix_nano: start + ms_to_nanos(if has_failure { 840 } else { 850 }),
-            status: if has_failure { SpanStatus::Error } else { SpanStatus::Ok },
+            status: if has_failure {
+                SpanStatus::Error
+            } else {
+                SpanStatus::Ok
+            },
             attributes: vec![
-                SpanAttribute { key: "http.method".to_string(), value: "POST".to_string() },
-                SpanAttribute { key: "http.url".to_string(), value: "https://api.fedex.com/ship/v1/shipments".to_string() },
-                SpanAttribute { key: "http.status_code".to_string(), value: if has_failure { "504" } else { "201" }.to_string() },
+                SpanAttribute {
+                    key: "http.method".to_string(),
+                    value: "POST".to_string(),
+                },
+                SpanAttribute {
+                    key: "http.url".to_string(),
+                    value: "https://api.fedex.com/ship/v1/shipments".to_string(),
+                },
+                SpanAttribute {
+                    key: "http.status_code".to_string(),
+                    value: if has_failure { "504" } else { "201" }.to_string(),
+                },
             ],
         },
     ];
@@ -1631,9 +2116,18 @@ fn generate_distributed_saga_trace() -> Vec<Span> {
             end_time_unix_nano: start + ms_to_nanos(1200),
             status: SpanStatus::Ok,
             attributes: vec![
-                SpanAttribute { key: "saga.compensation".to_string(), value: "true".to_string() },
-                SpanAttribute { key: "saga.compensating_step".to_string(), value: "2".to_string() },
-                SpanAttribute { key: "payment.hold_id".to_string(), value: "hold_xyz789".to_string() },
+                SpanAttribute {
+                    key: "saga.compensation".to_string(),
+                    value: "true".to_string(),
+                },
+                SpanAttribute {
+                    key: "saga.compensating_step".to_string(),
+                    value: "2".to_string(),
+                },
+                SpanAttribute {
+                    key: "payment.hold_id".to_string(),
+                    value: "hold_xyz789".to_string(),
+                },
             ],
         });
         spans.push(Span {
@@ -1646,9 +2140,18 @@ fn generate_distributed_saga_trace() -> Vec<Span> {
             end_time_unix_nano: start + ms_to_nanos(1500),
             status: SpanStatus::Ok,
             attributes: vec![
-                SpanAttribute { key: "saga.compensation".to_string(), value: "true".to_string() },
-                SpanAttribute { key: "saga.compensating_step".to_string(), value: "1".to_string() },
-                SpanAttribute { key: "inventory.reservation_id".to_string(), value: "res_abc123".to_string() },
+                SpanAttribute {
+                    key: "saga.compensation".to_string(),
+                    value: "true".to_string(),
+                },
+                SpanAttribute {
+                    key: "saga.compensating_step".to_string(),
+                    value: "1".to_string(),
+                },
+                SpanAttribute {
+                    key: "inventory.reservation_id".to_string(),
+                    value: "res_abc123".to_string(),
+                },
             ],
         });
     } else {
@@ -1663,8 +2166,14 @@ fn generate_distributed_saga_trace() -> Vec<Span> {
             end_time_unix_nano: start + ms_to_nanos(1050),
             status: SpanStatus::Ok,
             attributes: vec![
-                SpanAttribute { key: "saga.step".to_string(), value: "4".to_string() },
-                SpanAttribute { key: "order.status".to_string(), value: "confirmed".to_string() },
+                SpanAttribute {
+                    key: "saga.step".to_string(),
+                    value: "4".to_string(),
+                },
+                SpanAttribute {
+                    key: "order.status".to_string(),
+                    value: "confirmed".to_string(),
+                },
             ],
         });
         spans.push(Span {
@@ -1677,8 +2186,14 @@ fn generate_distributed_saga_trace() -> Vec<Span> {
             end_time_unix_nano: start + ms_to_nanos(1180),
             status: SpanStatus::Ok,
             attributes: vec![
-                SpanAttribute { key: "saga.step".to_string(), value: "5".to_string() },
-                SpanAttribute { key: "email.template".to_string(), value: "order_confirmed_v2".to_string() },
+                SpanAttribute {
+                    key: "saga.step".to_string(),
+                    value: "5".to_string(),
+                },
+                SpanAttribute {
+                    key: "email.template".to_string(),
+                    value: "order_confirmed_v2".to_string(),
+                },
             ],
         });
     }
@@ -1719,10 +2234,22 @@ fn generate_ml_inference_trace() -> Vec<Span> {
             end_time_unix_nano: start + ms_to_nanos(890),
             status: SpanStatus::Ok,
             attributes: vec![
-                SpanAttribute { key: "http.method".to_string(), value: "POST".to_string() },
-                SpanAttribute { key: "http.status_code".to_string(), value: "200".to_string() },
-                SpanAttribute { key: "ml.request_id".to_string(), value: "req_vision_abc123".to_string() },
-                SpanAttribute { key: "ml.model_version".to_string(), value: "v2.3.1".to_string() },
+                SpanAttribute {
+                    key: "http.method".to_string(),
+                    value: "POST".to_string(),
+                },
+                SpanAttribute {
+                    key: "http.status_code".to_string(),
+                    value: "200".to_string(),
+                },
+                SpanAttribute {
+                    key: "ml.request_id".to_string(),
+                    value: "req_vision_abc123".to_string(),
+                },
+                SpanAttribute {
+                    key: "ml.model_version".to_string(),
+                    value: "v2.3.1".to_string(),
+                },
             ],
         },
         // Preprocessing
@@ -1735,9 +2262,10 @@ fn generate_ml_inference_trace() -> Vec<Span> {
             start_time_unix_nano: start + ms_to_nanos(5),
             end_time_unix_nano: start + ms_to_nanos(180),
             status: SpanStatus::Ok,
-            attributes: vec![
-                SpanAttribute { key: "image.original_size".to_string(), value: "4032x3024".to_string() },
-            ],
+            attributes: vec![SpanAttribute {
+                key: "image.original_size".to_string(),
+                value: "4032x3024".to_string(),
+            }],
         },
         Span {
             trace_id: trace_id.clone(),
@@ -1749,9 +2277,18 @@ fn generate_ml_inference_trace() -> Vec<Span> {
             end_time_unix_nano: start + ms_to_nanos(65),
             status: SpanStatus::Ok,
             attributes: vec![
-                SpanAttribute { key: "s3.bucket".to_string(), value: "user-uploads".to_string() },
-                SpanAttribute { key: "s3.key".to_string(), value: "images/raw/img_12345.jpg".to_string() },
-                SpanAttribute { key: "s3.size_bytes".to_string(), value: "3145728".to_string() },
+                SpanAttribute {
+                    key: "s3.bucket".to_string(),
+                    value: "user-uploads".to_string(),
+                },
+                SpanAttribute {
+                    key: "s3.key".to_string(),
+                    value: "images/raw/img_12345.jpg".to_string(),
+                },
+                SpanAttribute {
+                    key: "s3.size_bytes".to_string(),
+                    value: "3145728".to_string(),
+                },
             ],
         },
         Span {
@@ -1764,8 +2301,14 @@ fn generate_ml_inference_trace() -> Vec<Span> {
             end_time_unix_nano: start + ms_to_nanos(120),
             status: SpanStatus::Ok,
             attributes: vec![
-                SpanAttribute { key: "image.target_size".to_string(), value: "640x640".to_string() },
-                SpanAttribute { key: "image.interpolation".to_string(), value: "bilinear".to_string() },
+                SpanAttribute {
+                    key: "image.target_size".to_string(),
+                    value: "640x640".to_string(),
+                },
+                SpanAttribute {
+                    key: "image.interpolation".to_string(),
+                    value: "bilinear".to_string(),
+                },
             ],
         },
         Span {
@@ -1777,9 +2320,10 @@ fn generate_ml_inference_trace() -> Vec<Span> {
             start_time_unix_nano: start + ms_to_nanos(125),
             end_time_unix_nano: start + ms_to_nanos(145),
             status: SpanStatus::Ok,
-            attributes: vec![
-                SpanAttribute { key: "normalization".to_string(), value: "imagenet".to_string() },
-            ],
+            attributes: vec![SpanAttribute {
+                key: "normalization".to_string(),
+                value: "imagenet".to_string(),
+            }],
         },
         Span {
             trace_id: trace_id.clone(),
@@ -1791,8 +2335,14 @@ fn generate_ml_inference_trace() -> Vec<Span> {
             end_time_unix_nano: start + ms_to_nanos(175),
             status: SpanStatus::Ok,
             attributes: vec![
-                SpanAttribute { key: "embedding.model".to_string(), value: "clip-vit-base".to_string() },
-                SpanAttribute { key: "embedding.dim".to_string(), value: "512".to_string() },
+                SpanAttribute {
+                    key: "embedding.model".to_string(),
+                    value: "clip-vit-base".to_string(),
+                },
+                SpanAttribute {
+                    key: "embedding.dim".to_string(),
+                    value: "512".to_string(),
+                },
             ],
         },
         // Model inference
@@ -1806,8 +2356,14 @@ fn generate_ml_inference_trace() -> Vec<Span> {
             end_time_unix_nano: start + ms_to_nanos(680),
             status: SpanStatus::Ok,
             attributes: vec![
-                SpanAttribute { key: "triton.model_repository".to_string(), value: "/models".to_string() },
-                SpanAttribute { key: "triton.gpu".to_string(), value: "nvidia-a100-40gb".to_string() },
+                SpanAttribute {
+                    key: "triton.model_repository".to_string(),
+                    value: "/models".to_string(),
+                },
+                SpanAttribute {
+                    key: "triton.gpu".to_string(),
+                    value: "nvidia-a100-40gb".to_string(),
+                },
             ],
         },
         // Parallel model execution
@@ -1821,11 +2377,26 @@ fn generate_ml_inference_trace() -> Vec<Span> {
             end_time_unix_nano: start + ms_to_nanos(380),
             status: SpanStatus::Ok,
             attributes: vec![
-                SpanAttribute { key: "model.name".to_string(), value: "resnet152_imagenet".to_string() },
-                SpanAttribute { key: "model.batch_size".to_string(), value: "1".to_string() },
-                SpanAttribute { key: "model.latency_ms".to_string(), value: "178".to_string() },
-                SpanAttribute { key: "prediction.top1".to_string(), value: "golden_retriever".to_string() },
-                SpanAttribute { key: "prediction.confidence".to_string(), value: "0.94".to_string() },
+                SpanAttribute {
+                    key: "model.name".to_string(),
+                    value: "resnet152_imagenet".to_string(),
+                },
+                SpanAttribute {
+                    key: "model.batch_size".to_string(),
+                    value: "1".to_string(),
+                },
+                SpanAttribute {
+                    key: "model.latency_ms".to_string(),
+                    value: "178".to_string(),
+                },
+                SpanAttribute {
+                    key: "prediction.top1".to_string(),
+                    value: "golden_retriever".to_string(),
+                },
+                SpanAttribute {
+                    key: "prediction.confidence".to_string(),
+                    value: "0.94".to_string(),
+                },
             ],
         },
         Span {
@@ -1838,10 +2409,22 @@ fn generate_ml_inference_trace() -> Vec<Span> {
             end_time_unix_nano: start + ms_to_nanos(520),
             status: SpanStatus::Ok,
             attributes: vec![
-                SpanAttribute { key: "model.name".to_string(), value: "yolov8x".to_string() },
-                SpanAttribute { key: "model.latency_ms".to_string(), value: "318".to_string() },
-                SpanAttribute { key: "detections.count".to_string(), value: "7".to_string() },
-                SpanAttribute { key: "detections.classes".to_string(), value: "dog,person,car,tree".to_string() },
+                SpanAttribute {
+                    key: "model.name".to_string(),
+                    value: "yolov8x".to_string(),
+                },
+                SpanAttribute {
+                    key: "model.latency_ms".to_string(),
+                    value: "318".to_string(),
+                },
+                SpanAttribute {
+                    key: "detections.count".to_string(),
+                    value: "7".to_string(),
+                },
+                SpanAttribute {
+                    key: "detections.classes".to_string(),
+                    value: "dog,person,car,tree".to_string(),
+                },
             ],
         },
         Span {
@@ -1854,9 +2437,18 @@ fn generate_ml_inference_trace() -> Vec<Span> {
             end_time_unix_nano: start + ms_to_nanos(620),
             status: SpanStatus::Ok,
             attributes: vec![
-                SpanAttribute { key: "model.name".to_string(), value: "segment-anything-vit-h".to_string() },
-                SpanAttribute { key: "model.latency_ms".to_string(), value: "418".to_string() },
-                SpanAttribute { key: "segments.count".to_string(), value: "12".to_string() },
+                SpanAttribute {
+                    key: "model.name".to_string(),
+                    value: "segment-anything-vit-h".to_string(),
+                },
+                SpanAttribute {
+                    key: "model.latency_ms".to_string(),
+                    value: "418".to_string(),
+                },
+                SpanAttribute {
+                    key: "segments.count".to_string(),
+                    value: "12".to_string(),
+                },
             ],
         },
         Span {
@@ -1869,8 +2461,14 @@ fn generate_ml_inference_trace() -> Vec<Span> {
             end_time_unix_nano: start + ms_to_nanos(670),
             status: SpanStatus::Ok,
             attributes: vec![
-                SpanAttribute { key: "ensemble.strategy".to_string(), value: "weighted_vote".to_string() },
-                SpanAttribute { key: "ensemble.models".to_string(), value: "3".to_string() },
+                SpanAttribute {
+                    key: "ensemble.strategy".to_string(),
+                    value: "weighted_vote".to_string(),
+                },
+                SpanAttribute {
+                    key: "ensemble.models".to_string(),
+                    value: "3".to_string(),
+                },
             ],
         },
         // Postprocessing
@@ -1895,9 +2493,18 @@ fn generate_ml_inference_trace() -> Vec<Span> {
             end_time_unix_nano: start + ms_to_nanos(750),
             status: SpanStatus::Ok,
             attributes: vec![
-                SpanAttribute { key: "nms.iou_threshold".to_string(), value: "0.45".to_string() },
-                SpanAttribute { key: "nms.boxes_before".to_string(), value: "156".to_string() },
-                SpanAttribute { key: "nms.boxes_after".to_string(), value: "7".to_string() },
+                SpanAttribute {
+                    key: "nms.iou_threshold".to_string(),
+                    value: "0.45".to_string(),
+                },
+                SpanAttribute {
+                    key: "nms.boxes_before".to_string(),
+                    value: "156".to_string(),
+                },
+                SpanAttribute {
+                    key: "nms.boxes_after".to_string(),
+                    value: "7".to_string(),
+                },
             ],
         },
         Span {
@@ -1910,8 +2517,14 @@ fn generate_ml_inference_trace() -> Vec<Span> {
             end_time_unix_nano: start + ms_to_nanos(810),
             status: SpanStatus::Ok,
             attributes: vec![
-                SpanAttribute { key: "response.format".to_string(), value: "json".to_string() },
-                SpanAttribute { key: "response.include_masks".to_string(), value: "true".to_string() },
+                SpanAttribute {
+                    key: "response.format".to_string(),
+                    value: "json".to_string(),
+                },
+                SpanAttribute {
+                    key: "response.include_masks".to_string(),
+                    value: "true".to_string(),
+                },
             ],
         },
         // Auxiliary operations
@@ -1925,8 +2538,14 @@ fn generate_ml_inference_trace() -> Vec<Span> {
             end_time_unix_nano: start + ms_to_nanos(850),
             status: SpanStatus::Ok,
             attributes: vec![
-                SpanAttribute { key: "cache.key".to_string(), value: "vision:img_12345:v2.3.1".to_string() },
-                SpanAttribute { key: "cache.ttl".to_string(), value: "3600".to_string() },
+                SpanAttribute {
+                    key: "cache.key".to_string(),
+                    value: "vision:img_12345:v2.3.1".to_string(),
+                },
+                SpanAttribute {
+                    key: "cache.ttl".to_string(),
+                    value: "3600".to_string(),
+                },
             ],
         },
         Span {
@@ -1939,8 +2558,14 @@ fn generate_ml_inference_trace() -> Vec<Span> {
             end_time_unix_nano: start + ms_to_nanos(880),
             status: SpanStatus::Ok,
             attributes: vec![
-                SpanAttribute { key: "metrics.p50_latency".to_string(), value: "320ms".to_string() },
-                SpanAttribute { key: "metrics.gpu_utilization".to_string(), value: "78%".to_string() },
+                SpanAttribute {
+                    key: "metrics.p50_latency".to_string(),
+                    value: "320ms".to_string(),
+                },
+                SpanAttribute {
+                    key: "metrics.gpu_utilization".to_string(),
+                    value: "78%".to_string(),
+                },
             ],
         },
     ]
@@ -1965,11 +2590,26 @@ fn generate_mega_distributed_trace() -> Vec<Span> {
         end_time_unix_nano: start + ms_to_nanos(2800),
         status: SpanStatus::Ok,
         attributes: vec![
-            SpanAttribute { key: "http.method".to_string(), value: "POST".to_string() },
-            SpanAttribute { key: "http.status_code".to_string(), value: "200".to_string() },
-            SpanAttribute { key: "search.query".to_string(), value: "machine learning distributed systems".to_string() },
-            SpanAttribute { key: "search.results_total".to_string(), value: "847293".to_string() },
-            SpanAttribute { key: "search.results_returned".to_string(), value: "100".to_string() },
+            SpanAttribute {
+                key: "http.method".to_string(),
+                value: "POST".to_string(),
+            },
+            SpanAttribute {
+                key: "http.status_code".to_string(),
+                value: "200".to_string(),
+            },
+            SpanAttribute {
+                key: "search.query".to_string(),
+                value: "machine learning distributed systems".to_string(),
+            },
+            SpanAttribute {
+                key: "search.results_total".to_string(),
+                value: "847293".to_string(),
+            },
+            SpanAttribute {
+                key: "search.results_returned".to_string(),
+                value: "100".to_string(),
+            },
         ],
     });
 
@@ -1985,8 +2625,14 @@ fn generate_mega_distributed_trace() -> Vec<Span> {
         end_time_unix_nano: start + ms_to_nanos(45),
         status: SpanStatus::Ok,
         attributes: vec![
-            SpanAttribute { key: "auth.method".to_string(), value: "api_key".to_string() },
-            SpanAttribute { key: "auth.tenant_id".to_string(), value: "tenant_acme_corp".to_string() },
+            SpanAttribute {
+                key: "auth.method".to_string(),
+                value: "api_key".to_string(),
+            },
+            SpanAttribute {
+                key: "auth.tenant_id".to_string(),
+                value: "tenant_acme_corp".to_string(),
+            },
         ],
     });
 
@@ -2000,9 +2646,10 @@ fn generate_mega_distributed_trace() -> Vec<Span> {
         start_time_unix_nano: start + ms_to_nanos(10),
         end_time_unix_nano: start + ms_to_nanos(25),
         status: SpanStatus::Ok,
-        attributes: vec![
-            SpanAttribute { key: "jwt.issuer".to_string(), value: "auth.acme.com".to_string() },
-        ],
+        attributes: vec![SpanAttribute {
+            key: "jwt.issuer".to_string(),
+            value: "auth.acme.com".to_string(),
+        }],
     });
 
     let quota_id = generate_span_id();
@@ -2016,8 +2663,14 @@ fn generate_mega_distributed_trace() -> Vec<Span> {
         end_time_unix_nano: start + ms_to_nanos(42),
         status: SpanStatus::Ok,
         attributes: vec![
-            SpanAttribute { key: "quota.remaining".to_string(), value: "9847".to_string() },
-            SpanAttribute { key: "quota.limit".to_string(), value: "10000".to_string() },
+            SpanAttribute {
+                key: "quota.remaining".to_string(),
+                value: "9847".to_string(),
+            },
+            SpanAttribute {
+                key: "quota.limit".to_string(),
+                value: "10000".to_string(),
+            },
         ],
     });
 
@@ -2033,8 +2686,14 @@ fn generate_mega_distributed_trace() -> Vec<Span> {
         end_time_unix_nano: start + ms_to_nanos(180),
         status: SpanStatus::Ok,
         attributes: vec![
-            SpanAttribute { key: "query.tokens".to_string(), value: "4".to_string() },
-            SpanAttribute { key: "query.filters".to_string(), value: "2".to_string() },
+            SpanAttribute {
+                key: "query.tokens".to_string(),
+                value: "4".to_string(),
+            },
+            SpanAttribute {
+                key: "query.filters".to_string(),
+                value: "2".to_string(),
+            },
         ],
     });
 
@@ -2048,9 +2707,10 @@ fn generate_mega_distributed_trace() -> Vec<Span> {
         start_time_unix_nano: start + ms_to_nanos(55),
         end_time_unix_nano: start + ms_to_nanos(75),
         status: SpanStatus::Ok,
-        attributes: vec![
-            SpanAttribute { key: "tokenizer".to_string(), value: "bpe_50k".to_string() },
-        ],
+        attributes: vec![SpanAttribute {
+            key: "tokenizer".to_string(),
+            value: "bpe_50k".to_string(),
+        }],
     });
 
     let expand_id = generate_span_id();
@@ -2063,9 +2723,10 @@ fn generate_mega_distributed_trace() -> Vec<Span> {
         start_time_unix_nano: start + ms_to_nanos(78),
         end_time_unix_nano: start + ms_to_nanos(105),
         status: SpanStatus::Ok,
-        attributes: vec![
-            SpanAttribute { key: "synonyms.added".to_string(), value: "7".to_string() },
-        ],
+        attributes: vec![SpanAttribute {
+            key: "synonyms.added".to_string(),
+            value: "7".to_string(),
+        }],
     });
 
     let embed_query_id = generate_span_id();
@@ -2079,8 +2740,14 @@ fn generate_mega_distributed_trace() -> Vec<Span> {
         end_time_unix_nano: start + ms_to_nanos(140),
         status: SpanStatus::Ok,
         attributes: vec![
-            SpanAttribute { key: "model".to_string(), value: "e5-large-v2".to_string() },
-            SpanAttribute { key: "embedding.dim".to_string(), value: "1024".to_string() },
+            SpanAttribute {
+                key: "model".to_string(),
+                value: "e5-large-v2".to_string(),
+            },
+            SpanAttribute {
+                key: "embedding.dim".to_string(),
+                value: "1024".to_string(),
+            },
         ],
     });
 
@@ -2095,8 +2762,14 @@ fn generate_mega_distributed_trace() -> Vec<Span> {
         end_time_unix_nano: start + ms_to_nanos(175),
         status: SpanStatus::Ok,
         attributes: vec![
-            SpanAttribute { key: "plan.shards".to_string(), value: "16".to_string() },
-            SpanAttribute { key: "plan.strategy".to_string(), value: "scatter_gather".to_string() },
+            SpanAttribute {
+                key: "plan.shards".to_string(),
+                value: "16".to_string(),
+            },
+            SpanAttribute {
+                key: "plan.strategy".to_string(),
+                value: "scatter_gather".to_string(),
+            },
         ],
     });
 
@@ -2112,17 +2785,37 @@ fn generate_mega_distributed_trace() -> Vec<Span> {
         end_time_unix_nano: start + ms_to_nanos(2200),
         status: SpanStatus::Ok,
         attributes: vec![
-            SpanAttribute { key: "shards.total".to_string(), value: "16".to_string() },
-            SpanAttribute { key: "shards.succeeded".to_string(), value: "16".to_string() },
+            SpanAttribute {
+                key: "shards.total".to_string(),
+                value: "16".to_string(),
+            },
+            SpanAttribute {
+                key: "shards.succeeded".to_string(),
+                value: "16".to_string(),
+            },
         ],
     });
 
     // Generate 16 shard queries in parallel, each with nested operations
     let num_shards = 16;
-    let shard_services = ["search-node-us-east-1a", "search-node-us-east-1b", "search-node-us-west-2a", "search-node-us-west-2b",
-                          "search-node-eu-west-1a", "search-node-eu-west-1b", "search-node-eu-central-1a", "search-node-eu-central-1b",
-                          "search-node-ap-south-1a", "search-node-ap-south-1b", "search-node-ap-northeast-1a", "search-node-ap-northeast-1b",
-                          "search-node-sa-east-1a", "search-node-sa-east-1b", "search-node-af-south-1a", "search-node-af-south-1b"];
+    let shard_services = [
+        "search-node-us-east-1a",
+        "search-node-us-east-1b",
+        "search-node-us-west-2a",
+        "search-node-us-west-2b",
+        "search-node-eu-west-1a",
+        "search-node-eu-west-1b",
+        "search-node-eu-central-1a",
+        "search-node-eu-central-1b",
+        "search-node-ap-south-1a",
+        "search-node-ap-south-1b",
+        "search-node-ap-northeast-1a",
+        "search-node-ap-northeast-1b",
+        "search-node-sa-east-1a",
+        "search-node-sa-east-1b",
+        "search-node-af-south-1a",
+        "search-node-af-south-1b",
+    ];
 
     for shard_idx in 0..num_shards {
         let shard_start_offset = 200 + rng.random_range(0..50);
@@ -2140,9 +2833,18 @@ fn generate_mega_distributed_trace() -> Vec<Span> {
             end_time_unix_nano: start + ms_to_nanos(shard_start_offset + shard_duration),
             status: SpanStatus::Ok,
             attributes: vec![
-                SpanAttribute { key: "shard.id".to_string(), value: format!("shard_{}", shard_idx) },
-                SpanAttribute { key: "shard.docs_searched".to_string(), value: format!("{}", 50000 + rng.random_range(0..20000)) },
-                SpanAttribute { key: "shard.hits".to_string(), value: format!("{}", 1000 + rng.random_range(0..5000)) },
+                SpanAttribute {
+                    key: "shard.id".to_string(),
+                    value: format!("shard_{}", shard_idx),
+                },
+                SpanAttribute {
+                    key: "shard.docs_searched".to_string(),
+                    value: format!("{}", 50000 + rng.random_range(0..20000)),
+                },
+                SpanAttribute {
+                    key: "shard.hits".to_string(),
+                    value: format!("{}", 1000 + rng.random_range(0..5000)),
+                },
             ],
         });
 
@@ -2159,9 +2861,10 @@ fn generate_mega_distributed_trace() -> Vec<Span> {
             start_time_unix_nano: start + ms_to_nanos(index_start),
             end_time_unix_nano: start + ms_to_nanos(index_start + 150 + rng.random_range(0..100)),
             status: SpanStatus::Ok,
-            attributes: vec![
-                SpanAttribute { key: "index.segments".to_string(), value: format!("{}", 8 + rng.random_range(0..4)) },
-            ],
+            attributes: vec![SpanAttribute {
+                key: "index.segments".to_string(),
+                value: format!("{}", 8 + rng.random_range(0..4)),
+            }],
         });
 
         // 1a. Term dictionary lookup
@@ -2175,9 +2878,10 @@ fn generate_mega_distributed_trace() -> Vec<Span> {
             start_time_unix_nano: start + ms_to_nanos(index_start + 5),
             end_time_unix_nano: start + ms_to_nanos(index_start + 40),
             status: SpanStatus::Ok,
-            attributes: vec![
-                SpanAttribute { key: "terms.matched".to_string(), value: "4".to_string() },
-            ],
+            attributes: vec![SpanAttribute {
+                key: "terms.matched".to_string(),
+                value: "4".to_string(),
+            }],
         });
 
         // 1b. Posting list read
@@ -2191,9 +2895,10 @@ fn generate_mega_distributed_trace() -> Vec<Span> {
             start_time_unix_nano: start + ms_to_nanos(index_start + 45),
             end_time_unix_nano: start + ms_to_nanos(index_start + 120),
             status: SpanStatus::Ok,
-            attributes: vec![
-                SpanAttribute { key: "postings.bytes_read".to_string(), value: format!("{}", 1024 * 1024 + rng.random_range(0..512*1024)) },
-            ],
+            attributes: vec![SpanAttribute {
+                key: "postings.bytes_read".to_string(),
+                value: format!("{}", 1024 * 1024 + rng.random_range(0..512 * 1024)),
+            }],
         });
 
         // 2. Vector search (parallel with text search)
@@ -2209,8 +2914,14 @@ fn generate_mega_distributed_trace() -> Vec<Span> {
             end_time_unix_nano: start + ms_to_nanos(vector_start + 200 + rng.random_range(0..150)),
             status: SpanStatus::Ok,
             attributes: vec![
-                SpanAttribute { key: "vector.index".to_string(), value: "hnsw".to_string() },
-                SpanAttribute { key: "vector.ef_search".to_string(), value: "128".to_string() },
+                SpanAttribute {
+                    key: "vector.index".to_string(),
+                    value: "hnsw".to_string(),
+                },
+                SpanAttribute {
+                    key: "vector.ef_search".to_string(),
+                    value: "128".to_string(),
+                },
             ],
         });
 
@@ -2226,8 +2937,14 @@ fn generate_mega_distributed_trace() -> Vec<Span> {
             end_time_unix_nano: start + ms_to_nanos(vector_start + 180),
             status: SpanStatus::Ok,
             attributes: vec![
-                SpanAttribute { key: "hnsw.layers_visited".to_string(), value: "4".to_string() },
-                SpanAttribute { key: "hnsw.nodes_visited".to_string(), value: format!("{}", 500 + rng.random_range(0..300)) },
+                SpanAttribute {
+                    key: "hnsw.layers_visited".to_string(),
+                    value: "4".to_string(),
+                },
+                SpanAttribute {
+                    key: "hnsw.nodes_visited".to_string(),
+                    value: format!("{}", 500 + rng.random_range(0..300)),
+                },
             ],
         });
 
@@ -2243,9 +2960,10 @@ fn generate_mega_distributed_trace() -> Vec<Span> {
             start_time_unix_nano: start + ms_to_nanos(filter_start),
             end_time_unix_nano: start + ms_to_nanos(filter_start + 100 + rng.random_range(0..80)),
             status: SpanStatus::Ok,
-            attributes: vec![
-                SpanAttribute { key: "filters.count".to_string(), value: "3".to_string() },
-            ],
+            attributes: vec![SpanAttribute {
+                key: "filters.count".to_string(),
+                value: "3".to_string(),
+            }],
         });
 
         // 3a. Date range filter
@@ -2260,8 +2978,14 @@ fn generate_mega_distributed_trace() -> Vec<Span> {
             end_time_unix_nano: start + ms_to_nanos(filter_start + 35),
             status: SpanStatus::Ok,
             attributes: vec![
-                SpanAttribute { key: "filter.type".to_string(), value: "range".to_string() },
-                SpanAttribute { key: "filter.field".to_string(), value: "published_date".to_string() },
+                SpanAttribute {
+                    key: "filter.type".to_string(),
+                    value: "range".to_string(),
+                },
+                SpanAttribute {
+                    key: "filter.field".to_string(),
+                    value: "published_date".to_string(),
+                },
             ],
         });
 
@@ -2277,8 +3001,14 @@ fn generate_mega_distributed_trace() -> Vec<Span> {
             end_time_unix_nano: start + ms_to_nanos(filter_start + 85),
             status: SpanStatus::Ok,
             attributes: vec![
-                SpanAttribute { key: "filter.type".to_string(), value: "terms".to_string() },
-                SpanAttribute { key: "filter.field".to_string(), value: "category".to_string() },
+                SpanAttribute {
+                    key: "filter.type".to_string(),
+                    value: "terms".to_string(),
+                },
+                SpanAttribute {
+                    key: "filter.field".to_string(),
+                    value: "category".to_string(),
+                },
             ],
         });
 
@@ -2294,9 +3024,10 @@ fn generate_mega_distributed_trace() -> Vec<Span> {
             start_time_unix_nano: start + ms_to_nanos(score_start),
             end_time_unix_nano: start + ms_to_nanos(score_start + 200 + rng.random_range(0..100)),
             status: SpanStatus::Ok,
-            attributes: vec![
-                SpanAttribute { key: "scorer".to_string(), value: "bm25_plus_vector".to_string() },
-            ],
+            attributes: vec![SpanAttribute {
+                key: "scorer".to_string(),
+                value: "bm25_plus_vector".to_string(),
+            }],
         });
 
         // 4a. BM25 scoring
@@ -2311,8 +3042,14 @@ fn generate_mega_distributed_trace() -> Vec<Span> {
             end_time_unix_nano: start + ms_to_nanos(score_start + 80),
             status: SpanStatus::Ok,
             attributes: vec![
-                SpanAttribute { key: "bm25.k1".to_string(), value: "1.2".to_string() },
-                SpanAttribute { key: "bm25.b".to_string(), value: "0.75".to_string() },
+                SpanAttribute {
+                    key: "bm25.k1".to_string(),
+                    value: "1.2".to_string(),
+                },
+                SpanAttribute {
+                    key: "bm25.b".to_string(),
+                    value: "0.75".to_string(),
+                },
             ],
         });
 
@@ -2327,9 +3064,10 @@ fn generate_mega_distributed_trace() -> Vec<Span> {
             start_time_unix_nano: start + ms_to_nanos(score_start + 10),
             end_time_unix_nano: start + ms_to_nanos(score_start + 90),
             status: SpanStatus::Ok,
-            attributes: vec![
-                SpanAttribute { key: "similarity".to_string(), value: "cosine".to_string() },
-            ],
+            attributes: vec![SpanAttribute {
+                key: "similarity".to_string(),
+                value: "cosine".to_string(),
+            }],
         });
 
         // 4c. Score fusion
@@ -2343,9 +3081,10 @@ fn generate_mega_distributed_trace() -> Vec<Span> {
             start_time_unix_nano: start + ms_to_nanos(score_start + 95),
             end_time_unix_nano: start + ms_to_nanos(score_start + 150),
             status: SpanStatus::Ok,
-            attributes: vec![
-                SpanAttribute { key: "rrf.k".to_string(), value: "60".to_string() },
-            ],
+            attributes: vec![SpanAttribute {
+                key: "rrf.k".to_string(),
+                value: "60".to_string(),
+            }],
         });
 
         // 5. Fetch documents
@@ -2360,9 +3099,10 @@ fn generate_mega_distributed_trace() -> Vec<Span> {
             start_time_unix_nano: start + ms_to_nanos(fetch_start),
             end_time_unix_nano: start + ms_to_nanos(fetch_start + 150 + rng.random_range(0..100)),
             status: SpanStatus::Ok,
-            attributes: vec![
-                SpanAttribute { key: "docs.fetched".to_string(), value: "100".to_string() },
-            ],
+            attributes: vec![SpanAttribute {
+                key: "docs.fetched".to_string(),
+                value: "100".to_string(),
+            }],
         });
 
         // 5a. Read from storage
@@ -2376,9 +3116,10 @@ fn generate_mega_distributed_trace() -> Vec<Span> {
             start_time_unix_nano: start + ms_to_nanos(fetch_start + 10),
             end_time_unix_nano: start + ms_to_nanos(fetch_start + 100),
             status: SpanStatus::Ok,
-            attributes: vec![
-                SpanAttribute { key: "storage.type".to_string(), value: "columnar".to_string() },
-            ],
+            attributes: vec![SpanAttribute {
+                key: "storage.type".to_string(),
+                value: "columnar".to_string(),
+            }],
         });
 
         // 5b. Decompress
@@ -2392,9 +3133,10 @@ fn generate_mega_distributed_trace() -> Vec<Span> {
             start_time_unix_nano: start + ms_to_nanos(fetch_start + 105),
             end_time_unix_nano: start + ms_to_nanos(fetch_start + 140),
             status: SpanStatus::Ok,
-            attributes: vec![
-                SpanAttribute { key: "compression.ratio".to_string(), value: "3.2".to_string() },
-            ],
+            attributes: vec![SpanAttribute {
+                key: "compression.ratio".to_string(),
+                value: "3.2".to_string(),
+            }],
         });
 
         // 6. Highlight generation
@@ -2409,9 +3151,10 @@ fn generate_mega_distributed_trace() -> Vec<Span> {
             start_time_unix_nano: start + ms_to_nanos(highlight_start),
             end_time_unix_nano: start + ms_to_nanos(highlight_start + 50 + rng.random_range(0..30)),
             status: SpanStatus::Ok,
-            attributes: vec![
-                SpanAttribute { key: "highlight.fragments".to_string(), value: "3".to_string() },
-            ],
+            attributes: vec![SpanAttribute {
+                key: "highlight.fragments".to_string(),
+                value: "3".to_string(),
+            }],
         });
     }
 
@@ -2426,9 +3169,10 @@ fn generate_mega_distributed_trace() -> Vec<Span> {
         start_time_unix_nano: start + ms_to_nanos(2210),
         end_time_unix_nano: start + ms_to_nanos(2500),
         status: SpanStatus::Ok,
-        attributes: vec![
-            SpanAttribute { key: "merge.strategy".to_string(), value: "top_k_heap".to_string() },
-        ],
+        attributes: vec![SpanAttribute {
+            key: "merge.strategy".to_string(),
+            value: "top_k_heap".to_string(),
+        }],
     });
 
     let merge_scores_id = generate_span_id();
@@ -2442,8 +3186,14 @@ fn generate_mega_distributed_trace() -> Vec<Span> {
         end_time_unix_nano: start + ms_to_nanos(2350),
         status: SpanStatus::Ok,
         attributes: vec![
-            SpanAttribute { key: "results.merged".to_string(), value: "1600".to_string() },
-            SpanAttribute { key: "results.kept".to_string(), value: "100".to_string() },
+            SpanAttribute {
+                key: "results.merged".to_string(),
+                value: "1600".to_string(),
+            },
+            SpanAttribute {
+                key: "results.kept".to_string(),
+                value: "100".to_string(),
+            },
         ],
     });
 
@@ -2457,9 +3207,10 @@ fn generate_mega_distributed_trace() -> Vec<Span> {
         start_time_unix_nano: start + ms_to_nanos(2355),
         end_time_unix_nano: start + ms_to_nanos(2420),
         status: SpanStatus::Ok,
-        attributes: vec![
-            SpanAttribute { key: "dedup.removed".to_string(), value: "12".to_string() },
-        ],
+        attributes: vec![SpanAttribute {
+            key: "dedup.removed".to_string(),
+            value: "12".to_string(),
+        }],
     });
 
     let facet_merge_id = generate_span_id();
@@ -2472,9 +3223,10 @@ fn generate_mega_distributed_trace() -> Vec<Span> {
         start_time_unix_nano: start + ms_to_nanos(2360),
         end_time_unix_nano: start + ms_to_nanos(2490),
         status: SpanStatus::Ok,
-        attributes: vec![
-            SpanAttribute { key: "facets.count".to_string(), value: "5".to_string() },
-        ],
+        attributes: vec![SpanAttribute {
+            key: "facets.count".to_string(),
+            value: "5".to_string(),
+        }],
     });
 
     // Post-processing
@@ -2502,8 +3254,14 @@ fn generate_mega_distributed_trace() -> Vec<Span> {
         end_time_unix_nano: start + ms_to_nanos(2620),
         status: SpanStatus::Ok,
         attributes: vec![
-            SpanAttribute { key: "reranker.model".to_string(), value: "cross-encoder-ms-marco".to_string() },
-            SpanAttribute { key: "reranker.top_k".to_string(), value: "100".to_string() },
+            SpanAttribute {
+                key: "reranker.model".to_string(),
+                value: "cross-encoder-ms-marco".to_string(),
+            },
+            SpanAttribute {
+                key: "reranker.top_k".to_string(),
+                value: "100".to_string(),
+            },
         ],
     });
 
@@ -2517,9 +3275,10 @@ fn generate_mega_distributed_trace() -> Vec<Span> {
         start_time_unix_nano: start + ms_to_nanos(2625),
         end_time_unix_nano: start + ms_to_nanos(2680),
         status: SpanStatus::Ok,
-        attributes: vec![
-            SpanAttribute { key: "user.segment".to_string(), value: "power_user".to_string() },
-        ],
+        attributes: vec![SpanAttribute {
+            key: "user.segment".to_string(),
+            value: "power_user".to_string(),
+        }],
     });
 
     // Response serialization
@@ -2534,8 +3293,14 @@ fn generate_mega_distributed_trace() -> Vec<Span> {
         end_time_unix_nano: start + ms_to_nanos(2760),
         status: SpanStatus::Ok,
         attributes: vec![
-            SpanAttribute { key: "response.size_bytes".to_string(), value: "245760".to_string() },
-            SpanAttribute { key: "response.format".to_string(), value: "json".to_string() },
+            SpanAttribute {
+                key: "response.size_bytes".to_string(),
+                value: "245760".to_string(),
+            },
+            SpanAttribute {
+                key: "response.format".to_string(),
+                value: "json".to_string(),
+            },
         ],
     });
 
@@ -2550,9 +3315,10 @@ fn generate_mega_distributed_trace() -> Vec<Span> {
         start_time_unix_nano: start + ms_to_nanos(2765),
         end_time_unix_nano: start + ms_to_nanos(2795),
         status: SpanStatus::Ok,
-        attributes: vec![
-            SpanAttribute { key: "analytics.latency_bucket".to_string(), value: "p95".to_string() },
-        ],
+        attributes: vec![SpanAttribute {
+            key: "analytics.latency_bucket".to_string(),
+            value: "p95".to_string(),
+        }],
     });
 
     spans

@@ -9,7 +9,9 @@ use crate::constants::{
     lighten_color, service_color, BG_HOVER, BG_PRIMARY, BG_SECONDARY, ERROR_COLOR, TEXT_PRIMARY,
     TEXT_SECONDARY,
 };
-use crate::utils::{build_waterfall_spans, compute_has_children, filter_collapsed_spans, format_duration};
+use crate::utils::{
+    build_waterfall_spans, compute_has_children, filter_collapsed_spans, format_duration,
+};
 
 #[derive(Properties, PartialEq)]
 pub struct WaterfallCanvasProps {
@@ -75,7 +77,12 @@ pub fn waterfall_canvas(props: &WaterfallCanvasProps) -> Html {
         let has_children = has_children.clone();
         let canvas_size_val = *canvas_size;
         use_effect_with(
-            (trace.trace_id.clone(), hovered.clone(), (*collapsed_spans).clone(), canvas_size_val),
+            (
+                trace.trace_id.clone(),
+                hovered.clone(),
+                (*collapsed_spans).clone(),
+                canvas_size_val,
+            ),
             move |_| {
                 if let Some(canvas) = canvas_ref.cast::<HtmlCanvasElement>() {
                     let width = canvas.client_width() as f64;
@@ -169,9 +176,7 @@ pub fn waterfall_canvas(props: &WaterfallCanvasProps) -> Html {
         })
     };
 
-    let onmouseleave = {
-        Callback::from(move |_: MouseEvent| on_hover.emit(None))
-    };
+    let onmouseleave = { Callback::from(move |_: MouseEvent| on_hover.emit(None)) };
 
     html! {
         <canvas
@@ -222,7 +227,8 @@ fn draw_waterfall(
     for i in 0..=time_labels {
         let x = label_width + (i as f64 / time_labels as f64) * bar_area_width;
         let time_ms = (i as f64 / time_labels as f64) * duration / 1_000_000.0;
-        ctx.fill_text(&format!("{:.1}ms", time_ms), x + 4.0, 18.0).ok();
+        ctx.fill_text(&format!("{:.1}ms", time_ms), x + 4.0, 18.0)
+            .ok();
     }
 
     // Draw spans
@@ -285,7 +291,8 @@ fn draw_waterfall(
         let dur_ms = span_duration / 1_000_000.0;
         ctx.set_fill_style_str(TEXT_SECONDARY);
         ctx.set_font("10px monospace");
-        ctx.fill_text(&format_duration(dur_ms), x + w + 4.0, y + 16.0).ok();
+        ctx.fill_text(&format_duration(dur_ms), x + w + 4.0, y + 16.0)
+            .ok();
 
         // Row separator
         ctx.set_stroke_style_str("#2a2a2a");

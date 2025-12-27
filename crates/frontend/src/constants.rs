@@ -25,9 +25,9 @@ pub const SERVICE_COLORS: &[&str] = &[
 ];
 
 pub fn service_color(service_name: &str) -> &'static str {
-    let hash = service_name
-        .bytes()
-        .fold(0usize, |acc, b| acc.wrapping_add(b as usize).wrapping_mul(31));
+    let hash = service_name.bytes().fold(0usize, |acc, b| {
+        acc.wrapping_add(b as usize).wrapping_mul(31)
+    });
     SERVICE_COLORS[hash % SERVICE_COLORS.len()]
 }
 

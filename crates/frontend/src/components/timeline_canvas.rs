@@ -1,7 +1,9 @@
 use shared::{Span, SpanStatus, Trace};
 use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
-use web_sys::{CanvasRenderingContext2d, HtmlCanvasElement, MouseEvent, ResizeObserver, WheelEvent};
+use web_sys::{
+    CanvasRenderingContext2d, HtmlCanvasElement, MouseEvent, ResizeObserver, WheelEvent,
+};
 use yew::prelude::*;
 
 use crate::constants::{lighten_color, service_color, BG_PRIMARY, ERROR_COLOR, TEXT_SECONDARY};
@@ -108,7 +110,15 @@ pub fn timeline_canvas(props: &TimelineCanvasProps) -> Html {
         let mouse_x_val = *mouse_x;
         let canvas_size_val = *canvas_size;
         use_effect_with(
-            (trace.trace_id.clone(), hovered.clone(), view_start_val, view_end_val, scroll_y_val, mouse_x_val, canvas_size_val),
+            (
+                trace.trace_id.clone(),
+                hovered.clone(),
+                view_start_val,
+                view_end_val,
+                scroll_y_val,
+                mouse_x_val,
+                canvas_size_val,
+            ),
             move |_| {
                 if let Some(canvas) = canvas_ref.cast::<HtmlCanvasElement>() {
                     let width = canvas.client_width() as f64;
@@ -167,7 +177,7 @@ pub fn timeline_canvas(props: &TimelineCanvasProps) -> Html {
                     let height = canvas.client_height() as f64;
                     let content_height = 30.0 + 16.0 + rows.len() as f64 * row_height;
                     let max_scroll = (content_height - height).max(0.0);
-                    
+
                     let delta = e.delta_y();
                     let new_scroll = (*scroll_y + delta).clamp(0.0, max_scroll);
                     scroll_y.set(new_scroll);
@@ -288,15 +298,24 @@ pub fn timeline_canvas(props: &TimelineCanvasProps) -> Html {
                     // Vertical scrolling
                     let dy = y - *drag_start_y;
                     let new_scroll_y = *drag_start_scroll_y - dy;
-                    
+
                     // Calculate max scroll based on content height
                     let content_height = 30.0 + 16.0 + rows.len() as f64 * row_height;
                     let max_scroll = (content_height - height).max(0.0);
                     let clamped_scroll_y = new_scroll_y.clamp(0.0, max_scroll);
-                    
+
                     scroll_y.set(clamped_scroll_y);
                 } else {
-                    let span_id = find_span_at(&rows, x, y, width, row_height, *view_start, *view_end, *scroll_y);
+                    let span_id = find_span_at(
+                        &rows,
+                        x,
+                        y,
+                        width,
+                        row_height,
+                        *view_start,
+                        *view_end,
+                        *scroll_y,
+                    );
                     on_hover.emit(span_id);
                 }
             }
@@ -305,9 +324,35 @@ pub fn timeline_canvas(props: &TimelineCanvasProps) -> Html {
 
     // Mouse up - end drag
     let onmouseup = {
+        let canvas_ref = canvas_ref.clone();
+        let rows = rows.clone();
+        let view_start = view_start.clone();
+        let view_end = view_end.clone();
+        let scroll_y = scroll_y.clone();
+        let on_hover = on_hover.clone();
+        let mouse_x = mouse_x.clone();
         let is_dragging = is_dragging.clone();
-        Callback::from(move |_: MouseEvent| {
+        Callback::from(move |e: MouseEvent| {
             is_dragging.set(false);
+            if let Some(canvas) = canvas_ref.cast::<HtmlCanvasElement>() {
+                let rect = canvas.get_bounding_client_rect();
+                let x = e.client_x() as f64 - rect.left();
+                let y = e.client_y() as f64 - rect.top();
+                let width = canvas.client_width() as f64;
+
+                mouse_x.set(Some(x));
+                let span_id = find_span_at(
+                    &rows,
+                    x,
+                    y,
+                    width,
+                    row_height,
+                    *view_start,
+                    *view_end,
+                    *scroll_y,
+                );
+                on_hover.emit(span_id);
+            }
         })
     };
 
@@ -331,9 +376,16 @@ pub fn timeline_canvas(props: &TimelineCanvasProps) -> Html {
                 let drag_distance_x = (x - *drag_start_x).abs();
                 let drag_distance_y = (y - *drag_start_y).abs();
                 if drag_distance_x < 5.0 && drag_distance_y < 5.0 {
-                    if let Some(span_id) =
-                        find_span_at(&rows, x, y, width, row_height, *view_start, *view_end, *scroll_y)
-                    {
+                    if let Some(span_id) = find_span_at(
+                        &rows,
+                        x,
+                        y,
+                        width,
+                        row_height,
+                        *view_start,
+                        *view_end,
+                        *scroll_y,
+                    ) {
                         let span = rows
                             .iter()
                             .flat_map(|r| r.iter())
@@ -373,6 +425,8 @@ pub fn timeline_canvas(props: &TimelineCanvasProps) -> Html {
 
     let cursor_style = if *is_dragging {
         "cursor: grabbing"
+    } else if hovered.is_some() {
+        "cursor: pointer"
     } else {
         "cursor: grab"
     };
@@ -610,37 +664,44 @@ fn draw_timeline(
             if w > 40.0 {
                 ctx.set_fill_style_str("#000000");
                 ctx.set_font("11px monospace");
-                
+
                 // Measure span name width
-                let name_width = ctx.measure_text(&span.name).map(|m| m.width()).unwrap_or(0.0);
+                let name_width = ctx
+                    .measure_text(&span.name)
+                    .map(|m| m.width())
+                    .unwrap_or(0.0);
                 let name_padding = 4.0;
                 let name_end_x = name_width + name_padding * 2.0;
-                
+
                 // Measure duration label width
                 let duration_ns = span.end_time_unix_nano - span.start_time_unix_nano;
                 let duration_label = format_time_label(duration_ns as f64);
                 ctx.set_font("9px monospace");
-                let duration_width = ctx.measure_text(&duration_label).map(|m| m.width()).unwrap_or(0.0);
+                let duration_width = ctx
+                    .measure_text(&duration_label)
+                    .map(|m| m.width())
+                    .unwrap_or(0.0);
                 let duration_x = w - duration_width - name_padding;
-                
+
                 // Check if both labels fit without overlapping (with some gap between them)
                 let min_gap = 8.0;
                 let show_duration = duration_x > name_end_x + min_gap;
-                
+
                 ctx.save();
                 ctx.rect(x, y, w, row_height - 2.0);
                 ctx.clip();
-                
+
                 // Draw span name
                 ctx.set_font("11px monospace");
                 ctx.fill_text(&span.name, x + name_padding, y + 15.0).ok();
-                
+
                 // Draw duration at trailing edge if it fits
                 if show_duration {
                     ctx.set_font("9px monospace");
-                    ctx.fill_text(&duration_label, x + duration_x, y + 15.0).ok();
+                    ctx.fill_text(&duration_label, x + duration_x, y + 15.0)
+                        .ok();
                 }
-                
+
                 ctx.restore();
             }
         }
@@ -682,7 +743,10 @@ fn draw_timeline(
         ctx.set_font("11px monospace");
 
         // Measure text width for background
-        let text_width = ctx.measure_text(&time_label).map(|m| m.width()).unwrap_or(50.0);
+        let text_width = ctx
+            .measure_text(&time_label)
+            .map(|m| m.width())
+            .unwrap_or(50.0);
         let padding = 4.0;
         let label_height = 16.0;
 
@@ -695,15 +759,26 @@ fn draw_timeline(
 
         // Draw background
         ctx.set_fill_style_str("#1a1a1a");
-        ctx.fill_rect(label_x, top_padding + 2.0, text_width + padding * 2.0, label_height);
+        ctx.fill_rect(
+            label_x,
+            top_padding + 2.0,
+            text_width + padding * 2.0,
+            label_height,
+        );
 
         // Draw border
         ctx.set_stroke_style_str("#ffffff");
         ctx.set_line_width(1.0);
-        ctx.stroke_rect(label_x, top_padding + 2.0, text_width + padding * 2.0, label_height);
+        ctx.stroke_rect(
+            label_x,
+            top_padding + 2.0,
+            text_width + padding * 2.0,
+            label_height,
+        );
 
         // Draw text
         ctx.set_fill_style_str("#ffffff");
-        ctx.fill_text(&time_label, label_x + padding, top_padding + 14.0).ok();
+        ctx.fill_text(&time_label, label_x + padding, top_padding + 14.0)
+            .ok();
     }
 }

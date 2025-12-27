@@ -126,11 +126,7 @@ fn format_any_value(value: &opentelemetry_proto::tonic::common::v1::AnyValue) ->
                 .values
                 .iter()
                 .map(|kv| {
-                    let v = kv
-                        .value
-                        .as_ref()
-                        .map(format_any_value)
-                        .unwrap_or_default();
+                    let v = kv.value.as_ref().map(format_any_value).unwrap_or_default();
                     format!("{}={}", kv.key, v)
                 })
                 .collect();
