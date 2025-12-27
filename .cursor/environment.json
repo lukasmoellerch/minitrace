@@ -1,4 +1,7 @@
 {
-  "dockerfile": "Dockerfile",
-  "install": "bash install.sh"
+  "build": {
+    "dockerfile": "Dockerfile",
+    "context": "."
+  },
+  "install": "bash .cursor/install.sh"
 }
