@@ -1,0 +1,24 @@
+# Rust build artifacts
+/target/
+
+# Frontend build output
+crates/frontend/dist/
+
+# Environment files
+.env
+.env.*
+!.env.example
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# Editor/IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+
+# Logs
+*.log
