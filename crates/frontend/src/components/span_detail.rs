@@ -5,6 +5,44 @@ use yew::prelude::*;
 use crate::utils::format_duration;
 
 #[derive(Properties, PartialEq)]
+struct CollapsibleGroupProps {
+    pub title: String,
+    #[prop_or(true)]
+    pub default_open: bool,
+    #[prop_or_default]
+    pub children: Children,
+}
+
+#[function_component(CollapsibleGroup)]
+fn collapsible_group(props: &CollapsibleGroupProps) -> Html {
+    let is_open = use_state(|| props.default_open);
+    let toggle = {
+        let is_open = is_open.clone();
+        Callback::from(move |_e: MouseEvent| is_open.set(!*is_open))
+    };
+
+    html! {
+        <div class="attr-group">
+            <div
+                class={classes!(
+                    "group-header",
+                    "collapsible-header",
+                    (!*is_open).then_some("collapsed")
+                )}
+                onclick={toggle}
+            >
+                {&props.title}
+            </div>
+            if *is_open {
+                <div class="group-content">
+                    {for props.children.iter()}
+                </div>
+            }
+        </div>
+    }
+}
+
+#[derive(Properties, PartialEq)]
 pub struct SpanDetailProps {
     pub span: Span,
     pub on_close: Callback<MouseEvent>,
@@ -15,6 +53,65 @@ pub struct SpanDetailProps {
 enum AttrNode {
     Value(String),
     Group(Vec<(String, AttrNode)>),
+}
+
+#[derive(Properties, PartialEq)]
+struct AttrNodeViewProps {
+    pub name: String,
+    pub node: AttrNode,
+    pub depth: usize,
+}
+
+#[function_component(AttrNodeView)]
+fn attr_node_view(props: &AttrNodeViewProps) -> Html {
+    // Hooks must be called unconditionally (top-level of the function component),
+    // even if the state is only used by certain match arms.
+    let is_open = use_state(|| true);
+    let toggle = {
+        let is_open = is_open.clone();
+        Callback::from(move |_e: MouseEvent| is_open.set(!*is_open))
+    };
+
+    let display_name = if props.name == "_value" {
+        "value".to_string()
+    } else {
+        props.name.clone()
+    };
+
+    match &props.node {
+        AttrNode::Value(value) => {
+            html! {
+                <div class="detail-row" style={format!("padding-left: {}px", 12 + props.depth * 12)}>
+                    <span class="label">{display_name}</span>
+                    <span class="value">{value}</span>
+                </div>
+            }
+        }
+        AttrNode::Group(children) => {
+            html! {
+                <div class="attr-nested">
+                    <div
+                        class={classes!(
+                            "nested-header",
+                            "collapsible-header",
+                            (!*is_open).then_some("collapsed")
+                        )}
+                        style={format!("padding-left: {}px", 12 + props.depth * 12)}
+                        onclick={toggle}
+                    >
+                        {display_name}
+                    </div>
+                    if *is_open {
+                        <div class="nested-content">
+                            {for children.iter().map(|(k, v)| html! {
+                                <AttrNodeView name={k.clone()} node={v.clone()} depth={props.depth + 1} />
+                            })}
+                        </div>
+                    }
+                </div>
+            }
+        }
+    }
 }
 
 /// Build a nested tree from dot-separated attribute keys
@@ -84,30 +181,6 @@ fn build_attr_tree(attributes: &[SpanAttribute]) -> Vec<(String, AttrNode)> {
     result
 }
 
-/// Render an attribute node recursively
-fn render_attr_node(name: &str, node: &AttrNode, depth: usize) -> Html {
-    match node {
-        AttrNode::Value(value) => {
-            html! {
-                <div class="detail-row" style={format!("padding-left: {}px", 12 + depth * 12)}>
-                    <span class="label">{name}</span>
-                    <span class="value">{value}</span>
-                </div>
-            }
-        }
-        AttrNode::Group(children) => {
-            html! {
-                <div class="attr-nested">
-                    <div class="nested-header" style={format!("padding-left: {}px", 12 + depth * 12)}>
-                        {name}
-                    </div>
-                    {for children.iter().map(|(k, v)| render_attr_node(k, v, depth + 1))}
-                </div>
-            }
-        }
-    }
-}
-
 #[function_component(SpanDetail)]
 pub fn span_detail(props: &SpanDetailProps) -> Html {
     let span = &props.span;
@@ -124,67 +197,60 @@ pub fn span_detail(props: &SpanDetailProps) -> Html {
             </div>
             <div class="panel-body">
                 // Basic span info
-                <div class="attr-group">
-                    <div class="group-header">{"span"}</div>
-                    <div class="group-content">
-                        <div class="detail-row">
-                            <span class="label">{"service"}</span>
-                            <span class="value">{&span.service_name}</span>
-                        </div>
-                        <div class="detail-row">
-                            <span class="label">{"name"}</span>
-                            <span class="value">{&span.name}</span>
-                        </div>
-                        <div class="detail-row">
-                            <span class="label">{"duration"}</span>
-                            <span class="value">{format_duration(duration_ms)}</span>
-                        </div>
-                        <div class="detail-row">
-                            <span class="label">{"status"}</span>
-                            <span class={classes!("value", "status", match span.status {
+                <CollapsibleGroup title={"span".to_string()} default_open={true}>
+                    <div class="detail-row">
+                        <span class="label">{"service"}</span>
+                        <span class="value">{&span.service_name}</span>
+                    </div>
+                    <div class="detail-row">
+                        <span class="label">{"name"}</span>
+                        <span class="value">{&span.name}</span>
+                    </div>
+                    <div class="detail-row">
+                        <span class="label">{"duration"}</span>
+                        <span class="value">{format_duration(duration_ms)}</span>
+                    </div>
+                    <div class="detail-row">
+                        <span class="label">{"status"}</span>
+                        <span class={classes!("value", "status", match span.status {
+                            SpanStatus::Ok => "ok",
+                            SpanStatus::Error => "error",
+                            SpanStatus::Unset => "unset",
+                        })}>
+                            {match span.status {
                                 SpanStatus::Ok => "ok",
                                 SpanStatus::Error => "error",
                                 SpanStatus::Unset => "unset",
-                            })}>
-                                {match span.status {
-                                    SpanStatus::Ok => "ok",
-                                    SpanStatus::Error => "error",
-                                    SpanStatus::Unset => "unset",
-                                }}
-                            </span>
-                        </div>
+                            }}
+                        </span>
                     </div>
-                </div>
+                </CollapsibleGroup>
 
                 // IDs
-                <div class="attr-group">
-                    <div class="group-header">{"ids"}</div>
-                    <div class="group-content">
-                        <div class="detail-row">
-                            <span class="label">{"trace"}</span>
-                            <span class="value mono">{&span.trace_id}</span>
-                        </div>
-                        <div class="detail-row">
-                            <span class="label">{"span"}</span>
-                            <span class="value mono">{&span.span_id}</span>
-                        </div>
-                        if let Some(parent) = &span.parent_span_id {
-                            <div class="detail-row">
-                                <span class="label">{"parent"}</span>
-                                <span class="value mono">{parent}</span>
-                            </div>
-                        }
+                <CollapsibleGroup title={"ids".to_string()} default_open={true}>
+                    <div class="detail-row">
+                        <span class="label">{"trace"}</span>
+                        <span class="value mono">{&span.trace_id}</span>
                     </div>
-                </div>
+                    <div class="detail-row">
+                        <span class="label">{"span"}</span>
+                        <span class="value mono">{&span.span_id}</span>
+                    </div>
+                    if let Some(parent) = &span.parent_span_id {
+                        <div class="detail-row">
+                            <span class="label">{"parent"}</span>
+                            <span class="value mono">{parent}</span>
+                        </div>
+                    }
+                </CollapsibleGroup>
 
                 // Attributes tree
                 if !attr_tree.is_empty() {
-                    <div class="attr-group">
-                        <div class="group-header">{"attributes"}</div>
-                        <div class="group-content">
-                            {for attr_tree.iter().map(|(name, node)| render_attr_node(name, node, 0))}
-                        </div>
-                    </div>
+                    <CollapsibleGroup title={"attributes".to_string()} default_open={true}>
+                        {for attr_tree.iter().map(|(name, node)| html! {
+                            <AttrNodeView name={name.clone()} node={node.clone()} depth={0} />
+                        })}
+                    </CollapsibleGroup>
                 }
             </div>
         </div>
