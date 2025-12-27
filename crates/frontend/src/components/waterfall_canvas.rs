@@ -79,11 +79,22 @@ pub fn waterfall_canvas(props: &WaterfallCanvasProps) -> Html {
             move |_| {
                 if let Some(canvas) = canvas_ref.cast::<HtmlCanvasElement>() {
                     let width = canvas.client_width() as f64;
-                    canvas.set_width(width as u32);
-                    canvas.set_height(canvas_height as u32);
+
+                    // Get device pixel ratio for high-DPI support
+                    let dpr = web_sys::window()
+                        .map(|w| w.device_pixel_ratio())
+                        .unwrap_or(1.0);
+
+                    // Set canvas internal dimensions scaled by DPR
+                    canvas.set_width((width * dpr) as u32);
+                    canvas.set_height((canvas_height * dpr) as u32);
 
                     if let Some(ctx) = canvas.get_context("2d").ok().flatten() {
                         let ctx: CanvasRenderingContext2d = ctx.unchecked_into();
+
+                        // Scale context so drawing coordinates remain in CSS pixels
+                        ctx.scale(dpr, dpr).ok();
+
                         draw_waterfall(
                             &ctx,
                             &sorted_spans,

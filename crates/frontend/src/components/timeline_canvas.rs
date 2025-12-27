@@ -105,11 +105,22 @@ pub fn timeline_canvas(props: &TimelineCanvasProps) -> Html {
                 if let Some(canvas) = canvas_ref.cast::<HtmlCanvasElement>() {
                     let width = canvas.client_width() as f64;
                     let height = canvas.client_height() as f64;
-                    canvas.set_width(width as u32);
-                    canvas.set_height(height as u32);
+
+                    // Get device pixel ratio for high-DPI support
+                    let dpr = web_sys::window()
+                        .map(|w| w.device_pixel_ratio())
+                        .unwrap_or(1.0);
+
+                    // Set canvas internal dimensions scaled by DPR
+                    canvas.set_width((width * dpr) as u32);
+                    canvas.set_height((height * dpr) as u32);
 
                     if let Some(ctx) = canvas.get_context("2d").ok().flatten() {
                         let ctx: CanvasRenderingContext2d = ctx.unchecked_into();
+
+                        // Scale context so drawing coordinates remain in CSS pixels
+                        ctx.scale(dpr, dpr).ok();
+
                         draw_timeline(
                             &ctx,
                             &rows,
@@ -454,6 +465,9 @@ fn draw_timeline(
     view_end: u64,
     mouse_x: Option<f64>,
 ) {
+    // Top padding for the timeline
+    let top_padding = 16.0;
+
     // Background
     ctx.set_fill_style_str(BG_PRIMARY);
     ctx.fill_rect(0.0, 0.0, width, height);
@@ -484,12 +498,12 @@ fn draw_timeline(
 
         // Draw the time label
         let time_label = format_time_label(marker_time_relative as f64);
-        ctx.fill_text(&time_label, x + 4.0, 12.0).ok();
+        ctx.fill_text(&time_label, x + 4.0, top_padding + 12.0).ok();
 
         // Draw the vertical grid line
         ctx.set_stroke_style_str("#333333");
         ctx.begin_path();
-        ctx.move_to(x, 20.0);
+        ctx.move_to(x, top_padding + 20.0);
         ctx.line_to(x, height);
         ctx.stroke();
 
@@ -498,7 +512,7 @@ fn draw_timeline(
 
     // Draw spans
     for (row_idx, row) in rows.iter().enumerate() {
-        let y = 30.0 + row_idx as f64 * row_height;
+        let y = top_padding + 30.0 + row_idx as f64 * row_height;
 
         for span in row {
             let span_start_ns = span.start_time_unix_nano as f64;
@@ -529,20 +543,35 @@ fn draw_timeline(
             if w > 40.0 {
                 ctx.set_fill_style_str("#000000");
                 ctx.set_font("11px monospace");
-                ctx.save();
-                ctx.rect(x, y, w, row_height - 2.0);
-                ctx.clip();
-                ctx.fill_text(&span.name, x + 4.0, y + 15.0).ok();
                 
-                // Draw duration at trailing edge in smaller font
+                // Measure span name width
+                let name_width = ctx.measure_text(&span.name).map(|m| m.width()).unwrap_or(0.0);
+                let name_padding = 4.0;
+                let name_end_x = name_width + name_padding * 2.0;
+                
+                // Measure duration label width
                 let duration_ns = span.end_time_unix_nano - span.start_time_unix_nano;
                 let duration_label = format_time_label(duration_ns as f64);
                 ctx.set_font("9px monospace");
-                let duration_width = ctx.measure_text(&duration_label).map(|m| m.width()).unwrap_or(30.0);
-                let duration_x = x + w - duration_width - 4.0;
-                // Only draw if it doesn't overlap with the name (roughly)
-                if duration_x > x + 50.0 {
-                    ctx.fill_text(&duration_label, duration_x, y + 15.0).ok();
+                let duration_width = ctx.measure_text(&duration_label).map(|m| m.width()).unwrap_or(0.0);
+                let duration_x = w - duration_width - name_padding;
+                
+                // Check if both labels fit without overlapping (with some gap between them)
+                let min_gap = 8.0;
+                let show_duration = duration_x > name_end_x + min_gap;
+                
+                ctx.save();
+                ctx.rect(x, y, w, row_height - 2.0);
+                ctx.clip();
+                
+                // Draw span name
+                ctx.set_font("11px monospace");
+                ctx.fill_text(&span.name, x + name_padding, y + 15.0).ok();
+                
+                // Draw duration at trailing edge if it fits
+                if show_duration {
+                    ctx.set_font("9px monospace");
+                    ctx.fill_text(&duration_label, x + duration_x, y + 15.0).ok();
                 }
                 
                 ctx.restore();
@@ -561,7 +590,7 @@ fn draw_timeline(
         ctx.set_stroke_style_str("rgba(255, 255, 255, 0.5)");
         ctx.set_line_width(1.0);
         ctx.begin_path();
-        ctx.move_to(mx, 20.0);
+        ctx.move_to(mx, top_padding + 20.0);
         ctx.line_to(mx, height);
         ctx.stroke();
 
@@ -583,15 +612,15 @@ fn draw_timeline(
 
         // Draw background
         ctx.set_fill_style_str("#1a1a1a");
-        ctx.fill_rect(label_x, 2.0, text_width + padding * 2.0, label_height);
+        ctx.fill_rect(label_x, top_padding + 2.0, text_width + padding * 2.0, label_height);
 
         // Draw border
         ctx.set_stroke_style_str("#ffffff");
         ctx.set_line_width(1.0);
-        ctx.stroke_rect(label_x, 2.0, text_width + padding * 2.0, label_height);
+        ctx.stroke_rect(label_x, top_padding + 2.0, text_width + padding * 2.0, label_height);
 
         // Draw text
         ctx.set_fill_style_str("#ffffff");
-        ctx.fill_text(&time_label, label_x + padding, 14.0).ok();
+        ctx.fill_text(&time_label, label_x + padding, top_padding + 14.0).ok();
     }
 }
