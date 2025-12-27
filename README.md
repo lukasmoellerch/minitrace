@@ -6,7 +6,7 @@ A minimal distributed tracing viewer written in Rust.
 
 minitrace is a lightweight trace collector and viewer that receives OpenTelemetry (OTLP) trace data and displays it in a web interface. It consists of a backend server and a WebAssembly frontend.
 
-![minitrace screenshot](assets/Screenshot%202025-12-27%20at%209.15.57%20PM.png)
+![minitrace screenshot](assets/screenshot.png)
 
 ## Architecture
 
