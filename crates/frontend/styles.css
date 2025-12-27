@@ -361,6 +361,21 @@ button:disabled:hover {
     z-index: 1;
 }
 
+.collapsible-header {
+    cursor: pointer;
+    user-select: none;
+}
+
+.collapsible-header::before {
+    content: "▾ ";
+    font-size: 10px;
+    color: var(--text-secondary);
+}
+
+.collapsible-header.collapsed::before {
+    content: "▸ ";
+}
+
 .group-content {
     padding: 4px 0;
 }
@@ -417,12 +432,11 @@ button:disabled:hover {
     padding: 6px 12px;
     color: var(--accent);
     font-size: 11px;
-    cursor: default;
+    cursor: pointer;
 }
 
-.nested-header::before {
-    content: "▸ ";
-    font-size: 9px;
+.nested-content {
+    padding: 0;
 }
 
 /* Scrollbar */
