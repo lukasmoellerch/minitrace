@@ -5,7 +5,7 @@ use yew::prelude::*;
 use yew_router::prelude::*;
 
 use crate::routes::Route;
-use crate::utils::format_duration;
+use crate::utils::{format_duration, format_relative_time};
 
 #[derive(Properties, PartialEq)]
 pub struct TraceListProps {
@@ -65,29 +65,33 @@ pub fn trace_list_view(props: &TraceListProps) -> Html {
                 </div>
             } else {
                 <div class="trace-table">
-                    <div class="trace-header">
-                        <span class="col-service">{"service"}</span>
-                        <span class="col-operation">{"operation"}</span>
-                        <span class="col-trace-id">{"trace id"}</span>
-                        <span class="col-spans">{"spans"}</span>
-                        <span class="col-duration">{"duration"}</span>
+                    <div class="trace-table-inner">
+                        <div class="trace-header">
+                            <span class="col-service">{"service"}</span>
+                            <span class="col-operation">{"operation"}</span>
+                            <span class="col-trace-id">{"trace id"}</span>
+                            <span class="col-spans">{"spans"}</span>
+                            <span class="col-duration">{"duration"}</span>
+                            <span class="col-time">{"received"}</span>
+                        </div>
+                        {for props.traces.iter().map(|trace| {
+                            let trace_id = trace.trace_id.clone();
+                            let navigator = navigator.clone();
+                            let onclick = Callback::from(move |_| {
+                                navigator.push(&Route::TraceDetail { trace_id: trace_id.clone() });
+                            });
+                            html! {
+                                <div class="trace-row" {onclick}>
+                                    <span class="col-service">{&trace.service_name}</span>
+                                    <span class="col-operation">{&trace.root_span_name}</span>
+                                    <span class="col-trace-id">{&trace.trace_id[..16]}</span>
+                                    <span class="col-spans">{trace.span_count}</span>
+                                    <span class="col-duration">{format_duration(trace.duration_ms)}</span>
+                                    <span class="col-time">{format_relative_time(trace.start_time)}</span>
+                                </div>
+                            }
+                        })}
                     </div>
-                    {for props.traces.iter().map(|trace| {
-                        let trace_id = trace.trace_id.clone();
-                        let navigator = navigator.clone();
-                        let onclick = Callback::from(move |_| {
-                            navigator.push(&Route::TraceDetail { trace_id: trace_id.clone() });
-                        });
-                        html! {
-                            <div class="trace-row" {onclick}>
-                                <span class="col-service">{&trace.service_name}</span>
-                                <span class="col-operation">{&trace.root_span_name}</span>
-                                <span class="col-trace-id">{&trace.trace_id[..16]}</span>
-                                <span class="col-spans">{trace.span_count}</span>
-                                <span class="col-duration">{format_duration(trace.duration_ms)}</span>
-                            </div>
-                        }
-                    })}
                 </div>
             }
         </div>

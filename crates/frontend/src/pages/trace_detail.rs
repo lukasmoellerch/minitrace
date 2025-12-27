@@ -2,7 +2,7 @@ use gloo_net::http::Request;
 use shared::Trace;
 use yew::prelude::*;
 
-use crate::components::{Header, TraceDetailView};
+use crate::components::{DetailTab, Header, TraceDetailView};
 use crate::constants::API_BASE;
 
 #[derive(Properties, PartialEq)]
@@ -14,6 +14,7 @@ pub struct TraceDetailPageProps {
 pub fn trace_detail_page(props: &TraceDetailPageProps) -> Html {
     let trace = use_state(|| Option::<Trace>::None);
     let loading = use_state(|| true);
+    let tab = use_state(|| DetailTab::Timeline);
 
     {
         let trace = trace.clone();
@@ -33,16 +34,25 @@ pub fn trace_detail_page(props: &TraceDetailPageProps) -> Html {
         });
     }
 
+    let on_tab_change = {
+        let tab = tab.clone();
+        Callback::from(move |new_tab: DetailTab| tab.set(new_tab))
+    };
+
     html! {
         <>
-            <Header trace={(*trace).clone()} />
+            <Header
+                trace={(*trace).clone()}
+                tab={Some(*tab)}
+                on_tab_change={Some(on_tab_change)}
+            />
             <main class="main">
                 if *loading {
                     <div class="trace-detail-view">
                         <div class="empty">{"loading..."}</div>
                     </div>
                 } else {
-                    <TraceDetailView trace={(*trace).clone()} />
+                    <TraceDetailView trace={(*trace).clone()} tab={*tab} />
                 }
             </main>
         </>

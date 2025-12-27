@@ -392,23 +392,6 @@ pub fn timeline_canvas(props: &TimelineCanvasProps) -> Html {
 
     html! {
         <div class="timeline-container">
-            <div class="timeline-controls">
-                <div class="zoom-controls">
-                    <button class="zoom-btn" onclick={on_zoom_out} title="Zoom out">{"−"}</button>
-                    <span class="zoom-level">{format!("{}%", zoom_percent)}</span>
-                    <button class="zoom-btn" onclick={on_zoom_in} title="Zoom in">{"+"}</button>
-                    <button class="zoom-btn reset" onclick={on_reset_zoom} title="Reset zoom (double-click)">{"⟲"}</button>
-                </div>
-                <div class="minimap">
-                    <div class="minimap-track">
-                        <div
-                            class="minimap-viewport"
-                            style={format!("left: {}%; width: {}%", minimap_left, minimap_width.max(2.0))}
-                        />
-                    </div>
-                </div>
-                <span class="zoom-hint">{"scroll to zoom · drag to pan · double-click to reset"}</span>
-            </div>
             <canvas
                 ref={canvas_ref}
                 class="trace-canvas"
@@ -421,6 +404,20 @@ pub fn timeline_canvas(props: &TimelineCanvasProps) -> Html {
                 {onclick}
                 {ondblclick}
             />
+            <div class="timeline-controls">
+                <div class="zoom-controls">
+                    <button class="zoom-btn" onclick={on_zoom_out} title="Zoom out">{"−"}</button>
+                    <span class="zoom-level">{format!("{}%", zoom_percent)}</span>
+                    <button class="zoom-btn" onclick={on_zoom_in} title="Zoom in">{"+"}</button>
+                    <button class="zoom-btn reset" onclick={on_reset_zoom} title="Reset zoom (double-click)">{"⟲"}</button>
+                </div>
+                <div class="minimap-track">
+                    <div
+                        class="minimap-viewport"
+                        style={format!("left: {}%; width: {}%", minimap_left, minimap_width.max(2.0))}
+                    />
+                </div>
+            </div>
         </div>
     }
 }

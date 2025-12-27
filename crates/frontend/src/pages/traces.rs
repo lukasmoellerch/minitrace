@@ -51,11 +51,12 @@ pub fn traces_page() -> Html {
         });
     }
 
-    // Auto-refresh
+    // Auto-refresh (depends on both auto_refresh and search_query so interval
+    // gets recreated with fresh fetch_traces callback when query changes)
     {
         let fetch_traces = fetch_traces.clone();
-        let auto_refresh = auto_refresh.clone();
-        use_effect_with(*auto_refresh, move |auto| {
+        let query = (*search_query).clone();
+        use_effect_with((*auto_refresh, query), move |(auto, _)| {
             let interval = if *auto {
                 Some(Interval::new(2000, move || fetch_traces.emit(())))
             } else {

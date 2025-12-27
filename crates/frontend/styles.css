@@ -19,14 +19,17 @@ html, body {
     font-size: 12px;
     background: var(--bg-primary);
     color: var(--text-primary);
-    min-height: 100vh;
+    height: 100vh;
     line-height: 1.5;
+    overflow: hidden;
 }
 
 .app {
     display: flex;
     flex-direction: column;
-    min-height: 100vh;
+    height: 100vh;
+    width: 100%;
+    overflow: hidden;
 }
 
 /* Header */
@@ -68,11 +71,30 @@ html, body {
     color: var(--text-secondary);
 }
 
+.header-tabs {
+    margin-left: auto;
+    display: flex;
+    gap: 4px;
+}
+
+.header-tabs button {
+    padding: 4px 12px;
+}
+
+.header-tabs button.active {
+    background: var(--accent);
+    color: white;
+    border-color: var(--accent);
+}
+
 /* Main */
 .main {
     flex: 1;
     display: flex;
     flex-direction: column;
+    min-height: 0;
+    min-width: 0;
+    width: 100%;
 }
 
 /* Toolbar */
@@ -83,6 +105,8 @@ html, body {
     padding: 8px 16px;
     background: var(--bg-secondary);
     border-bottom: 1px solid var(--border);
+    flex-shrink: 0;
+    width: 100%;
 }
 
 .trace-count {
@@ -146,17 +170,25 @@ button:disabled:hover {
     flex: 1;
     display: flex;
     flex-direction: column;
+    min-height: 0;
+    min-width: 0;
+    width: 100%;
 }
 
 .trace-table {
     flex: 1;
     overflow: auto;
+    width: 100%;
+}
+
+.trace-table-inner {
+    min-width: 100%;
 }
 
 .trace-header,
 .trace-row {
     display: grid;
-    grid-template-columns: 120px 1fr 160px 60px 80px;
+    grid-template-columns: 120px minmax(150px, 1fr) 160px 60px 80px 70px;
     padding: 8px 16px;
     gap: 16px;
     align-items: center;
@@ -206,6 +238,11 @@ button:disabled:hover {
 
 .col-duration {
     color: var(--accent);
+}
+
+.col-time {
+    text-align: right;
+    color: var(--text-secondary);
 }
 
 /* Trace Detail View */
@@ -410,15 +447,21 @@ button:disabled:hover {
     display: flex;
     flex-direction: column;
     height: 100%;
+    position: relative;
 }
 
 .timeline-controls {
+    position: absolute;
+    bottom: 12px;
+    left: 12px;
     display: flex;
-    align-items: center;
-    gap: 16px;
-    padding: 8px 12px;
+    flex-direction: column;
+    gap: 6px;
+    padding: 8px 10px;
     background: var(--bg-secondary);
-    border-bottom: 1px solid var(--border);
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    z-index: 10;
 }
 
 .zoom-controls {
@@ -453,13 +496,9 @@ button:disabled:hover {
 }
 
 /* Minimap */
-.minimap {
-    flex: 1;
-    max-width: 200px;
-}
-
 .minimap-track {
-    height: 12px;
+    width: 100%;
+    height: 10px;
     background: var(--bg-primary);
     border-radius: 2px;
     position: relative;
@@ -476,11 +515,6 @@ button:disabled:hover {
     min-width: 4px;
 }
 
-.zoom-hint {
-    color: var(--text-secondary);
-    font-size: 10px;
-    margin-left: auto;
-}
 
 /* Search Input in Toolbar */
 .toolbar .search-input {

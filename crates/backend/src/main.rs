@@ -174,7 +174,7 @@ async fn list_traces(
     // Sort
     let sorted = sort_traces(filtered).await;
     
-    info!(count = sorted.len(), query = ?query.q, "returning traces");
+    info!(count = sorted.len(), "returning traces");
     Json(sorted)
 }
 
@@ -193,7 +193,7 @@ async fn sort_traces(mut traces: Vec<Trace>) -> Vec<Trace> {
     traces
 }
 
-#[instrument(name = "filter_traces", skip(traces), fields(otel.kind = "internal", query = %query))]
+#[instrument(name = "filter_traces", skip_all, fields(otel.kind = "internal"))]
 async fn filter_traces(traces: Vec<Trace>, query: &str) -> Vec<Trace> {
     let query_lower = query.to_lowercase();
     

@@ -5,7 +5,7 @@ mod trace_detail;
 mod trace_list;
 mod waterfall_canvas;
 
-pub use header::Header;
+pub use header::{DetailTab, Header};
 pub use span_detail::SpanDetail;
 pub use timeline_canvas::TimelineCanvas;
 pub use trace_detail::TraceDetailView;

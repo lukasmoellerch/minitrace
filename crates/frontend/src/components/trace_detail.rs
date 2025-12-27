@@ -1,55 +1,25 @@
 use shared::{Span, Trace};
 use yew::prelude::*;
 
-use super::{SpanDetail, TimelineCanvas, WaterfallCanvas};
-
-#[derive(Clone, PartialEq, Copy)]
-pub enum DetailTab {
-    Timeline,
-    Waterfall,
-}
+use super::{DetailTab, SpanDetail, TimelineCanvas, WaterfallCanvas};
 
 #[derive(Properties, PartialEq)]
 pub struct TraceDetailProps {
     pub trace: Option<Trace>,
+    pub tab: DetailTab,
 }
 
 #[function_component(TraceDetailView)]
 pub fn trace_detail_view(props: &TraceDetailProps) -> Html {
-    let tab = use_state(|| DetailTab::Timeline);
     let hovered_span = use_state(|| Option::<String>::None);
     let selected_span = use_state(|| Option::<Span>::None);
-
-    let set_timeline = {
-        let tab = tab.clone();
-        Callback::from(move |_: MouseEvent| tab.set(DetailTab::Timeline))
-    };
-    let set_waterfall = {
-        let tab = tab.clone();
-        Callback::from(move |_: MouseEvent| tab.set(DetailTab::Waterfall))
-    };
 
     if let Some(trace) = &props.trace {
         html! {
             <div class="trace-detail-view">
-                <div class="tabs">
-                    <button
-                        class={classes!((*tab == DetailTab::Timeline).then_some("active"))}
-                        onclick={set_timeline}
-                    >
-                        {"timeline"}
-                    </button>
-                    <button
-                        class={classes!((*tab == DetailTab::Waterfall).then_some("active"))}
-                        onclick={set_waterfall}
-                    >
-                        {"waterfall"}
-                    </button>
-                </div>
-
                 <div class="content-area">
                     <div class="canvas-container">
-                        {match *tab {
+                        {match props.tab {
                             DetailTab::Timeline => html! {
                                 <TimelineCanvas
                                     trace={trace.clone()}

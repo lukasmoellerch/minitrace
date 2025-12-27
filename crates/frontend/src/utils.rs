@@ -1,6 +1,33 @@
 use shared::Span;
 use std::collections::{HashMap, HashSet};
 
+pub fn format_relative_time(timestamp_ns: u64) -> String {
+    let now_ms = js_sys::Date::now() as u64;
+    let timestamp_ms = timestamp_ns / 1_000_000;
+
+    if timestamp_ms > now_ms {
+        return "just now".to_string();
+    }
+
+    let diff_ms = now_ms - timestamp_ms;
+    let diff_secs = diff_ms / 1000;
+    let diff_mins = diff_secs / 60;
+    let diff_hours = diff_mins / 60;
+    let diff_days = diff_hours / 24;
+
+    if diff_secs < 5 {
+        "just now".to_string()
+    } else if diff_secs < 60 {
+        format!("{}s ago", diff_secs)
+    } else if diff_mins < 60 {
+        format!("{}m ago", diff_mins)
+    } else if diff_hours < 24 {
+        format!("{}h ago", diff_hours)
+    } else {
+        format!("{}d ago", diff_days)
+    }
+}
+
 pub fn format_duration(ms: f64) -> String {
     if ms < 0.001 {
         format!("{:.0}ns", ms * 1_000_000.0)
