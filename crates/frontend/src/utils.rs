@@ -148,16 +148,28 @@ pub fn find_span_at(
     row_height: f64,
     trace_start: u64,
     trace_end: u64,
+    scroll_y: f64,
 ) -> Option<String> {
     let duration = (trace_end - trace_start) as f64;
     if duration <= 0.0 {
         return None;
     }
 
-    let row_idx = ((y - 30.0) / row_height).floor() as usize;
-    if row_idx >= rows.len() {
+    // Must match top_padding (16.0) + 30.0 from draw_timeline
+    let top_padding = 16.0;
+    let spans_y_start = top_padding + 30.0;
+    
+    // Don't allow clicking in the header area
+    if y < spans_y_start {
         return None;
     }
+    
+    // Account for scroll offset when calculating row index
+    let row_idx = ((y - spans_y_start + scroll_y) / row_height).floor() as i64;
+    if row_idx < 0 || row_idx as usize >= rows.len() {
+        return None;
+    }
+    let row_idx = row_idx as usize;
 
     for span in &rows[row_idx] {
         let span_start = (span.start_time_unix_nano - trace_start) as f64;

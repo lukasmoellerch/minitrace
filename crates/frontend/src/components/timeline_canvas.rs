@@ -27,10 +27,15 @@ pub fn timeline_canvas(props: &TimelineCanvasProps) -> Html {
     let view_start = use_state(|| trace.start_time);
     let view_end = use_state(|| trace.end_time);
 
-    // Drag state for panning
+    // Vertical scroll state
+    let scroll_y = use_state(|| 0.0_f64);
+
+    // Drag state for panning (horizontal) and scrolling (vertical)
     let is_dragging = use_state(|| false);
     let drag_start_x = use_state(|| 0.0_f64);
+    let drag_start_y = use_state(|| 0.0_f64);
     let drag_start_view = use_state(|| (0_u64, 0_u64));
+    let drag_start_scroll_y = use_state(|| 0.0_f64);
 
     // Mouse cursor position for vertical line
     let mouse_x = use_state(|| None::<f64>);
@@ -76,12 +81,14 @@ pub fn timeline_canvas(props: &TimelineCanvasProps) -> Html {
     {
         let view_start = view_start.clone();
         let view_end = view_end.clone();
+        let scroll_y = scroll_y.clone();
         let trace_id = trace.trace_id.clone();
         let trace_start = trace.start_time;
         let trace_end = trace.end_time;
         use_effect_with(trace_id, move |_| {
             view_start.set(trace_start);
             view_end.set(trace_end);
+            scroll_y.set(0.0);
             || ()
         });
     }
@@ -97,10 +104,11 @@ pub fn timeline_canvas(props: &TimelineCanvasProps) -> Html {
         let trace_start = trace.start_time;
         let view_start_val = *view_start;
         let view_end_val = *view_end;
+        let scroll_y_val = *scroll_y;
         let mouse_x_val = *mouse_x;
         let canvas_size_val = *canvas_size;
         use_effect_with(
-            (trace.trace_id.clone(), hovered.clone(), view_start_val, view_end_val, mouse_x_val, canvas_size_val),
+            (trace.trace_id.clone(), hovered.clone(), view_start_val, view_end_val, scroll_y_val, mouse_x_val, canvas_size_val),
             move |_| {
                 if let Some(canvas) = canvas_ref.cast::<HtmlCanvasElement>() {
                     let width = canvas.client_width() as f64;
@@ -131,6 +139,7 @@ pub fn timeline_canvas(props: &TimelineCanvasProps) -> Html {
                             trace_start,
                             view_start_val,
                             view_end_val,
+                            scroll_y_val,
                             mouse_x_val,
                         );
                     }
@@ -140,17 +149,32 @@ pub fn timeline_canvas(props: &TimelineCanvasProps) -> Html {
         );
     }
 
-    // Mouse wheel zoom
+    // Mouse wheel zoom (or vertical scroll with shift key)
     let onwheel = {
         let canvas_ref = canvas_ref.clone();
         let view_start = view_start.clone();
         let view_end = view_end.clone();
+        let scroll_y = scroll_y.clone();
+        let rows = rows.clone();
         let trace_start = trace.start_time;
         let trace_end = trace.end_time;
         Callback::from(move |e: WheelEvent| {
             e.prevent_default();
 
             if let Some(canvas) = canvas_ref.cast::<HtmlCanvasElement>() {
+                // Shift+wheel = vertical scroll
+                if e.shift_key() {
+                    let height = canvas.client_height() as f64;
+                    let content_height = 30.0 + 16.0 + rows.len() as f64 * row_height;
+                    let max_scroll = (content_height - height).max(0.0);
+                    
+                    let delta = e.delta_y();
+                    let new_scroll = (*scroll_y + delta).clamp(0.0, max_scroll);
+                    scroll_y.set(new_scroll);
+                    return;
+                }
+
+                // Regular wheel = zoom
                 let rect = canvas.get_bounding_client_rect();
                 let mouse_x = e.client_x() as f64 - rect.left();
                 let width = canvas.client_width() as f64;
@@ -191,32 +215,41 @@ pub fn timeline_canvas(props: &TimelineCanvasProps) -> Html {
         let canvas_ref = canvas_ref.clone();
         let is_dragging = is_dragging.clone();
         let drag_start_x = drag_start_x.clone();
+        let drag_start_y = drag_start_y.clone();
         let drag_start_view = drag_start_view.clone();
+        let drag_start_scroll_y = drag_start_scroll_y.clone();
         let view_start = view_start.clone();
         let view_end = view_end.clone();
+        let scroll_y = scroll_y.clone();
         Callback::from(move |e: MouseEvent| {
             if e.button() == 0 {
                 if let Some(canvas) = canvas_ref.cast::<HtmlCanvasElement>() {
                     let rect = canvas.get_bounding_client_rect();
                     let x = e.client_x() as f64 - rect.left();
+                    let y = e.client_y() as f64 - rect.top();
                     is_dragging.set(true);
                     drag_start_x.set(x);
+                    drag_start_y.set(y);
                     drag_start_view.set((*view_start, *view_end));
+                    drag_start_scroll_y.set(*scroll_y);
                 }
             }
         })
     };
 
-    // Mouse move - hover detection and drag panning
+    // Mouse move - hover detection and drag panning/scrolling
     let onmousemove = {
         let canvas_ref = canvas_ref.clone();
         let rows = rows.clone();
         let on_hover = on_hover.clone();
         let is_dragging = is_dragging.clone();
         let drag_start_x = drag_start_x.clone();
+        let drag_start_y = drag_start_y.clone();
         let drag_start_view = drag_start_view.clone();
+        let drag_start_scroll_y = drag_start_scroll_y.clone();
         let view_start = view_start.clone();
         let view_end = view_end.clone();
+        let scroll_y = scroll_y.clone();
         let mouse_x = mouse_x.clone();
         let trace_start = trace.start_time;
         let trace_end = trace.end_time;
@@ -226,11 +259,13 @@ pub fn timeline_canvas(props: &TimelineCanvasProps) -> Html {
                 let x = e.client_x() as f64 - rect.left();
                 let y = e.client_y() as f64 - rect.top();
                 let width = canvas.client_width() as f64;
+                let height = canvas.client_height() as f64;
 
                 // Update mouse cursor position
                 mouse_x.set(Some(x));
 
                 if *is_dragging {
+                    // Horizontal panning (time axis)
                     let (start_view_start, start_view_end) = *drag_start_view;
                     let view_duration = start_view_end - start_view_start;
                     let dx = x - *drag_start_x;
@@ -249,8 +284,19 @@ pub fn timeline_canvas(props: &TimelineCanvasProps) -> Html {
 
                     view_start.set(final_start);
                     view_end.set(final_end);
+
+                    // Vertical scrolling
+                    let dy = y - *drag_start_y;
+                    let new_scroll_y = *drag_start_scroll_y - dy;
+                    
+                    // Calculate max scroll based on content height
+                    let content_height = 30.0 + 16.0 + rows.len() as f64 * row_height;
+                    let max_scroll = (content_height - height).max(0.0);
+                    let clamped_scroll_y = new_scroll_y.clamp(0.0, max_scroll);
+                    
+                    scroll_y.set(clamped_scroll_y);
                 } else {
-                    let span_id = find_span_at(&rows, x, y, width, row_height, *view_start, *view_end);
+                    let span_id = find_span_at(&rows, x, y, width, row_height, *view_start, *view_end, *scroll_y);
                     on_hover.emit(span_id);
                 }
             }
@@ -271,7 +317,9 @@ pub fn timeline_canvas(props: &TimelineCanvasProps) -> Html {
         let rows = rows.clone();
         let view_start = view_start.clone();
         let view_end = view_end.clone();
+        let scroll_y = scroll_y.clone();
         let drag_start_x = drag_start_x.clone();
+        let drag_start_y = drag_start_y.clone();
         Callback::from(move |e: MouseEvent| {
             if let Some(canvas) = canvas_ref.cast::<HtmlCanvasElement>() {
                 let rect = canvas.get_bounding_client_rect();
@@ -279,10 +327,12 @@ pub fn timeline_canvas(props: &TimelineCanvasProps) -> Html {
                 let y = e.client_y() as f64 - rect.top();
                 let width = canvas.client_width() as f64;
 
-                let drag_distance = (x - *drag_start_x).abs();
-                if drag_distance < 5.0 {
+                // Check both horizontal and vertical drag distance
+                let drag_distance_x = (x - *drag_start_x).abs();
+                let drag_distance_y = (y - *drag_start_y).abs();
+                if drag_distance_x < 5.0 && drag_distance_y < 5.0 {
                     if let Some(span_id) =
-                        find_span_at(&rows, x, y, width, row_height, *view_start, *view_end)
+                        find_span_at(&rows, x, y, width, row_height, *view_start, *view_end, *scroll_y)
                     {
                         let span = rows
                             .iter()
@@ -307,15 +357,17 @@ pub fn timeline_canvas(props: &TimelineCanvasProps) -> Html {
         })
     };
 
-    // Double-click to reset zoom
+    // Double-click to reset zoom and scroll
     let ondblclick = {
         let view_start = view_start.clone();
         let view_end = view_end.clone();
+        let scroll_y = scroll_y.clone();
         let trace_start = trace.start_time;
         let trace_end = trace.end_time;
         Callback::from(move |_: MouseEvent| {
             view_start.set(trace_start);
             view_end.set(trace_end);
+            scroll_y.set(0.0);
         })
     };
 
@@ -393,11 +445,13 @@ pub fn timeline_canvas(props: &TimelineCanvasProps) -> Html {
     let on_reset_zoom = {
         let view_start = view_start.clone();
         let view_end = view_end.clone();
+        let scroll_y = scroll_y.clone();
         let trace_start = trace.start_time;
         let trace_end = trace.end_time;
         Callback::from(move |_: MouseEvent| {
             view_start.set(trace_start);
             view_end.set(trace_end);
+            scroll_y.set(0.0);
         })
     };
 
@@ -463,6 +517,7 @@ fn draw_timeline(
     trace_start: u64,
     view_start: u64,
     view_end: u64,
+    scroll_y: f64,
     mouse_x: Option<f64>,
 ) {
     // Top padding for the timeline
@@ -496,7 +551,7 @@ fn draw_timeline(
         let marker_time_absolute = trace_start + marker_time_relative;
         let x = ((marker_time_absolute - view_start) as f64 / view_duration) * width;
 
-        // Draw the time label
+        // Draw the time label (not affected by scroll)
         let time_label = format_time_label(marker_time_relative as f64);
         ctx.fill_text(&time_label, x + 4.0, top_padding + 12.0).ok();
 
@@ -510,9 +565,21 @@ fn draw_timeline(
         marker_time_relative += interval;
     }
 
-    // Draw spans
+    // The Y offset where spans begin (before scroll adjustment)
+    let spans_y_start = top_padding + 30.0;
+
+    // Draw spans with vertical scroll offset
     for (row_idx, row) in rows.iter().enumerate() {
-        let y = top_padding + 30.0 + row_idx as f64 * row_height;
+        let y = spans_y_start + row_idx as f64 * row_height - scroll_y;
+
+        // Skip rows that are completely above the visible area
+        if y + row_height < spans_y_start {
+            continue;
+        }
+        // Skip rows that are completely below the visible area
+        if y > height {
+            continue;
+        }
 
         for span in row {
             let span_start_ns = span.start_time_unix_nano as f64;
@@ -577,6 +644,22 @@ fn draw_timeline(
                 ctx.restore();
             }
         }
+    }
+
+    // Draw header background over any spans that scrolled into the header area
+    ctx.set_fill_style_str(BG_PRIMARY);
+    ctx.fill_rect(0.0, 0.0, width, spans_y_start);
+
+    // Redraw time axis labels on top (they were drawn first but may have been covered)
+    ctx.set_fill_style_str(TEXT_SECONDARY);
+    ctx.set_font("11px monospace");
+    marker_time_relative = first_marker_relative;
+    while marker_time_relative <= view_end_relative {
+        let marker_time_absolute = trace_start + marker_time_relative;
+        let x = ((marker_time_absolute - view_start) as f64 / view_duration) * width;
+        let time_label = format_time_label(marker_time_relative as f64);
+        ctx.fill_text(&time_label, x + 4.0, top_padding + 12.0).ok();
+        marker_time_relative += interval;
     }
 
     // Draw mouse cursor vertical line and time label

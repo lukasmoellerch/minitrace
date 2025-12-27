@@ -27,3 +27,10 @@ tracing-opentelemetry = "0.28"
 # For OTLP receiver
 prost = "0.13"
 bytes = "1"
+
+# For demo traces
+rand = "0.9"
+
+# Embedded frontend assets
+rust-embed = "8"
+mime_guess = "2"
