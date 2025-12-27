@@ -1,0 +1,4 @@
+{
+  "dockerfile": ".cursor/Dockerfile",
+  "install": "bash .cursor/install.sh"
+}
