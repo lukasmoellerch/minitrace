@@ -19,7 +19,7 @@ use opentelemetry_sdk::{
 use rand::Rng;
 use rust_embed::Embed;
 use serde::Deserialize;
-use shared::{LogAttribute, LogRecord, LogSeverity, SearchQuery, Span, SpanAttribute, SpanStatus, Trace};
+use shared::{LogAttribute, LogRecord, LogSeverity, PaginatedResponse, SearchQuery, Span, SpanAttribute, SpanStatus, Trace};
 use std::{
     collections::HashMap,
     net::SocketAddr,
@@ -54,6 +54,19 @@ pub struct AppState {
 #[derive(Debug, Deserialize)]
 pub struct QueryParams {
     pub q: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct LogQueryParams {
+    pub q: Option<String>,
+    #[serde(default)]
+    pub offset: usize,
+    #[serde(default = "default_log_limit")]
+    pub limit: usize,
+}
+
+fn default_log_limit() -> usize {
+    100
 }
 
 async fn serve_static(uri: Uri) -> impl IntoResponse {
@@ -510,8 +523,8 @@ fn build_trace(trace_id: &str, spans: &[Span]) -> Trace {
 #[instrument(name = "list_logs", skip(state, query), fields(otel.kind = "internal"))]
 async fn list_logs(
     State(state): State<AppState>,
-    Query(query): Query<QueryParams>,
-) -> Json<Vec<LogRecord>> {
+    Query(query): Query<LogQueryParams>,
+) -> Json<PaginatedResponse<LogRecord>> {
     // Read from store
     let logs = read_logs_from_store(&state);
 
@@ -529,9 +542,26 @@ async fn list_logs(
 
     // Sort by timestamp descending
     let sorted = sort_logs(filtered);
+    let total = sorted.len();
 
-    info!(count = sorted.len(), "returning logs");
-    Json(sorted)
+    // Apply pagination
+    let offset = query.offset;
+    let limit = query.limit.min(1000); // Cap at 1000 for safety
+    let paginated: Vec<LogRecord> = sorted
+        .into_iter()
+        .skip(offset)
+        .take(limit)
+        .collect();
+
+    info!(
+        total = total,
+        offset = offset,
+        limit = limit,
+        returned = paginated.len(),
+        "returning paginated logs"
+    );
+    
+    Json(PaginatedResponse::new(paginated, total, offset, limit))
 }
 
 fn read_logs_from_store(state: &AppState) -> Vec<LogRecord> {

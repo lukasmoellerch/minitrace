@@ -1,5 +1,50 @@
 use serde::{Deserialize, Serialize};
 
+// ============ Pagination Types ============
+
+/// Pagination parameters for list queries
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct PaginationParams {
+    /// Number of items to skip (offset-based pagination)
+    #[serde(default)]
+    pub offset: usize,
+    /// Maximum number of items to return
+    #[serde(default = "default_limit")]
+    pub limit: usize,
+}
+
+fn default_limit() -> usize {
+    100
+}
+
+/// Paginated response wrapper
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PaginatedResponse<T> {
+    /// The items for this page
+    pub items: Vec<T>,
+    /// Total number of items matching the query
+    pub total: usize,
+    /// Current offset
+    pub offset: usize,
+    /// Limit used for this query
+    pub limit: usize,
+    /// Whether there are more items after this page
+    pub has_more: bool,
+}
+
+impl<T> PaginatedResponse<T> {
+    pub fn new(items: Vec<T>, total: usize, offset: usize, limit: usize) -> Self {
+        let has_more = offset + items.len() < total;
+        Self {
+            items,
+            total,
+            offset,
+            limit,
+            has_more,
+        }
+    }
+}
+
 // ============ Trace Types ============
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]

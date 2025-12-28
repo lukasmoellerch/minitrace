@@ -700,8 +700,18 @@ button:disabled:hover {
     width: 100%;
 }
 
+.log-table.virtualized {
+    display: flex;
+    flex-direction: column;
+}
+
 .log-table-inner {
     min-width: 100%;
+}
+
+.log-table-inner.virtualized-content {
+    position: relative;
+    flex: 1;
 }
 
 .log-header,
@@ -727,8 +737,28 @@ button:disabled:hover {
     transition: background 0.1s;
 }
 
+.log-row.virtualized-row {
+    position: absolute;
+    left: 0;
+    right: 0;
+    height: 36px;
+}
+
 .log-row:hover {
     background: var(--bg-hover);
+}
+
+/* Loading more indicator */
+.loading-more {
+    position: absolute;
+    left: 0;
+    right: 0;
+    height: 36px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--text-secondary);
+    font-size: 12px;
 }
 
 /* Severity Colors */
