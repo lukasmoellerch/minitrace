@@ -18,10 +18,11 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 
 # OpenTelemetry
-opentelemetry = "0.27"
-opentelemetry_sdk = { version = "0.27", features = ["rt-tokio"] }
-opentelemetry-otlp = { version = "0.27", features = ["http-json", "reqwest-client"] }
+opentelemetry = { version = "0.27", features = ["logs"] }
+opentelemetry_sdk = { version = "0.27", features = ["rt-tokio", "logs"] }
+opentelemetry-otlp = { version = "0.27", features = ["http-json", "reqwest-client", "logs"] }
 opentelemetry-proto = { version = "0.27", features = ["gen-tonic-messages", "logs"] }
+opentelemetry-appender-tracing = "0.27"
 tracing-opentelemetry = "0.28"
 
 # For OTLP receiver

@@ -8,8 +8,14 @@ use axum::{
     Json, Router,
 };
 use opentelemetry::trace::TracerProvider;
+use opentelemetry::KeyValue;
+use opentelemetry_appender_tracing::layer::OpenTelemetryTracingBridge;
 use opentelemetry_otlp::WithExportConfig;
-use opentelemetry_sdk::{trace::TracerProvider as SdkTracerProvider, Resource};
+use opentelemetry_sdk::{
+    logs::LoggerProvider,
+    trace::TracerProvider as SdkTracerProvider,
+    Resource,
+};
 use rand::Rng;
 use rust_embed::Embed;
 use serde::Deserialize;
@@ -83,27 +89,43 @@ async fn serve_static(uri: Uri) -> impl IntoResponse {
 }
 
 fn init_tracing() {
-    // Create OTLP HTTP exporter that sends to ourselves
-    let exporter = opentelemetry_otlp::SpanExporter::builder()
+    let resource = Resource::new(vec![KeyValue::new("service.name", "minitrace")]);
+
+    // Create OTLP HTTP exporter for traces that sends to ourselves
+    let trace_exporter = opentelemetry_otlp::SpanExporter::builder()
         .with_http()
         .with_endpoint("http://127.0.0.1:3000/v1/traces")
         .with_timeout(Duration::from_secs(3))
         .build()
-        .expect("Failed to create OTLP exporter");
+        .expect("Failed to create OTLP trace exporter");
 
     // Build the tracer provider
-    let provider = SdkTracerProvider::builder()
-        .with_batch_exporter(exporter, opentelemetry_sdk::runtime::Tokio)
-        .with_resource(Resource::new(vec![opentelemetry::KeyValue::new(
-            "service.name",
-            "minitrace",
-        )]))
+    let tracer_provider = SdkTracerProvider::builder()
+        .with_batch_exporter(trace_exporter, opentelemetry_sdk::runtime::Tokio)
+        .with_resource(resource.clone())
         .build();
 
-    let tracer = provider.tracer("minitrace");
+    let tracer = tracer_provider.tracer("minitrace");
 
-    // Create the OpenTelemetry layer
-    let otel_layer = tracing_opentelemetry::layer().with_tracer(tracer);
+    // Create the OpenTelemetry tracing layer for spans
+    let otel_trace_layer = tracing_opentelemetry::layer().with_tracer(tracer);
+
+    // Create OTLP HTTP exporter for logs that sends to ourselves
+    let log_exporter = opentelemetry_otlp::LogExporter::builder()
+        .with_http()
+        .with_endpoint("http://127.0.0.1:3000/v1/logs")
+        .with_timeout(Duration::from_secs(3))
+        .build()
+        .expect("Failed to create OTLP log exporter");
+
+    // Build the logger provider
+    let logger_provider = LoggerProvider::builder()
+        .with_batch_exporter(log_exporter, opentelemetry_sdk::runtime::Tokio)
+        .with_resource(resource)
+        .build();
+
+    // Create the OpenTelemetry logs layer that bridges tracing events to OTLP logs
+    let otel_logs_layer = OpenTelemetryTracingBridge::new(&logger_provider);
 
     // Initialize tracing subscriber
     tracing_subscriber::registry()
@@ -113,7 +135,8 @@ fn init_tracing() {
                 .with_level(true),
         )
         .with(tracing_subscriber::EnvFilter::new("info,tower_http=debug"))
-        .with(otel_layer)
+        .with(otel_trace_layer)
+        .with(otel_logs_layer)
         .init();
 }
 

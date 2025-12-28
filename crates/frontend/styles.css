@@ -977,3 +977,98 @@ button:disabled:hover {
 .search-help code {
     margin: 0 2px;
 }
+
+/* Logs Content Area (list + sidebar) */
+.logs-content-area {
+    flex: 1;
+    display: flex;
+    min-height: 0;
+    overflow: hidden;
+}
+
+.logs-content-area .log-list-view {
+    flex: 1;
+    min-width: 0;
+}
+
+/* Log Detail Panel (sidebar) */
+.log-detail-panel {
+    width: 380px;
+    flex-shrink: 0;
+    background: var(--bg-secondary);
+    border-left: 1px solid var(--border);
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+}
+
+.log-detail-panel .panel-header {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 12px 16px;
+    border-bottom: 1px solid var(--border);
+    background: var(--bg-primary);
+}
+
+.log-detail-panel .panel-header .log-severity-badge {
+    flex-shrink: 0;
+}
+
+.log-detail-panel .panel-title {
+    flex: 1;
+    font-weight: 500;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--accent);
+}
+
+.log-detail-panel .panel-header button {
+    padding: 2px 8px;
+    font-size: 16px;
+    line-height: 1;
+    flex-shrink: 0;
+}
+
+.log-detail-panel .panel-body {
+    flex: 1;
+    overflow: auto;
+    padding: 0;
+}
+
+/* Log message body in panel */
+.log-message-body {
+    padding: 12px;
+    margin: 0;
+    white-space: pre-wrap;
+    word-break: break-word;
+    font-size: 12px;
+    line-height: 1.5;
+    background: transparent;
+}
+
+/* Selected log row */
+.log-row.selected {
+    background: var(--bg-hover);
+    border-left: 3px solid var(--accent);
+}
+
+.log-row.selected.severity-fatal,
+.log-row.selected.severity-error {
+    border-left-color: #e85d5d;
+}
+
+.log-row.selected.severity-warn {
+    border-left-color: #f5a623;
+}
+
+/* Link styling in detail panel */
+.log-detail-panel .link {
+    color: var(--accent);
+    text-decoration: none;
+}
+
+.log-detail-panel .link:hover {
+    text-decoration: underline;
+}

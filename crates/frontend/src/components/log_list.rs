@@ -2,10 +2,8 @@ use shared::LogRecord;
 use wasm_bindgen::JsCast;
 use web_sys::HtmlInputElement;
 use yew::prelude::*;
-use yew_router::prelude::*;
 
-use crate::routes::Route;
-use crate::utils::format_relative_time;
+use crate::utils::{format_relative_time, get_log_timestamp};
 
 #[derive(Properties, PartialEq)]
 pub struct LogListProps {
@@ -16,12 +14,13 @@ pub struct LogListProps {
     pub on_toggle_auto_refresh: Callback<MouseEvent>,
     pub search_query: String,
     pub on_search_input: Callback<String>,
+    pub on_select: Callback<LogRecord>,
+    #[prop_or_default]
+    pub selected_log_id: Option<String>,
 }
 
 #[function_component(LogListView)]
 pub fn log_list_view(props: &LogListProps) -> Html {
-    let navigator = use_navigator().unwrap();
-
     let on_input = {
         let on_search_input = props.on_search_input.clone();
         Callback::from(move |e: InputEvent| {
@@ -97,13 +96,14 @@ pub fn log_list_view(props: &LogListProps) -> Html {
                             <span class="col-time">{"time"}</span>
                         </div>
                         {for props.logs.iter().map(|log| {
-                            let log_id = log.id.clone();
-                            let navigator = navigator.clone();
+                            let log_clone = log.clone();
+                            let on_select = props.on_select.clone();
                             let onclick = Callback::from(move |_| {
-                                navigator.push(&Route::LogDetail { log_id: log_id.clone() });
+                                on_select.emit(log_clone.clone());
                             });
+                            let is_selected = props.selected_log_id.as_ref() == Some(&log.id);
                             html! {
-                                <div class={classes!("log-row", severity_class(log))} {onclick}>
+                                <div class={classes!("log-row", severity_class(log), is_selected.then_some("selected"))} {onclick}>
                                     <span class={classes!("col-severity", severity_class(log))}>
                                         {&log.severity_text}
                                     </span>
@@ -116,7 +116,7 @@ pub fn log_list_view(props: &LogListProps) -> Html {
                                             html! { <span class="no-trace">{"-"}</span> }
                                         }}
                                     </span>
-                                    <span class="col-time">{format_relative_time(log.timestamp_unix_nano)}</span>
+                                    <span class="col-time">{format_relative_time(get_log_timestamp(log.timestamp_unix_nano, log.observed_timestamp_unix_nano))}</span>
                                 </div>
                             }
                         })}
