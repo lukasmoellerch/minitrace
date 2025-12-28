@@ -9,6 +9,7 @@ use serde::Deserialize;
 use shared::{SearchQuery, Span, SpanStatus, Trace};
 use tracing::{info, instrument};
 
+use crate::db;
 use crate::state::AppState;
 
 /// Query parameters for trace listing
@@ -23,7 +24,7 @@ pub async fn list_traces(
     State(state): State<AppState>,
     Query(query): Query<QueryParams>,
 ) -> Json<Vec<Trace>> {
-    // Read from store
+    // Read from database
     let traces = read_traces_from_store(&state).await;
 
     // Filter if search query provided
@@ -47,11 +48,28 @@ pub async fn list_traces(
 
 #[instrument(name = "read_store", skip(state), fields(otel.kind = "internal"))]
 async fn read_traces_from_store(state: &AppState) -> Vec<Trace> {
-    let store = state.traces.read().unwrap();
-    store
-        .iter()
-        .map(|(trace_id, spans)| build_trace(trace_id, spans))
-        .collect()
+    let trace_ids = match db::list_trace_ids(&state.db).await {
+        Ok(ids) => ids,
+        Err(e) => {
+            tracing::error!(error = %e, "failed to list trace IDs from database");
+            return Vec::new();
+        }
+    };
+
+    let mut traces = Vec::with_capacity(trace_ids.len());
+    for trace_id in trace_ids {
+        match db::get_spans_by_trace_id(&state.db, &trace_id).await {
+            Ok(spans) if !spans.is_empty() => {
+                traces.push(build_trace(&trace_id, &spans));
+            }
+            Ok(_) => {}
+            Err(e) => {
+                tracing::error!(error = %e, trace_id = %trace_id, "failed to get spans for trace");
+            }
+        }
+    }
+
+    traces
 }
 
 #[instrument(name = "sort_traces", skip(traces), fields(otel.kind = "internal", count = traces.len()))]
@@ -233,10 +251,14 @@ pub async fn get_trace(
 
 #[instrument(name = "fetch_trace", skip(state), fields(otel.kind = "internal"))]
 async fn fetch_single_trace(state: &AppState, trace_id: &str) -> Option<Trace> {
-    let store = state.traces.read().unwrap();
-    store
-        .get(trace_id)
-        .map(|spans| build_trace(trace_id, spans))
+    match db::get_spans_by_trace_id(&state.db, trace_id).await {
+        Ok(spans) if !spans.is_empty() => Some(build_trace(trace_id, &spans)),
+        Ok(_) => None,
+        Err(e) => {
+            tracing::error!(error = %e, "failed to fetch trace from database");
+            None
+        }
+    }
 }
 
 /// Delete a single trace by ID
@@ -246,13 +268,20 @@ pub async fn delete_trace(
     Path(trace_id): Path<String>,
 ) -> StatusCode {
     info!(trace_id = %trace_id, "deleting trace");
-    let mut store = state.traces.write().unwrap();
-    if store.remove(&trace_id).is_some() {
-        info!("trace deleted");
-        StatusCode::NO_CONTENT
-    } else {
-        info!("trace not found");
-        StatusCode::NOT_FOUND
+    
+    match db::delete_trace(&state.db, &trace_id).await {
+        Ok(true) => {
+            info!("trace deleted");
+            StatusCode::NO_CONTENT
+        }
+        Ok(false) => {
+            info!("trace not found");
+            StatusCode::NOT_FOUND
+        }
+        Err(e) => {
+            tracing::error!(error = %e, "failed to delete trace from database");
+            StatusCode::INTERNAL_SERVER_ERROR
+        }
     }
 }
 
@@ -260,11 +289,17 @@ pub async fn delete_trace(
 #[instrument(name = "clear_traces", skip(state), fields(otel.kind = "internal"))]
 pub async fn clear_traces(State(state): State<AppState>) -> StatusCode {
     info!("clearing all traces");
-    let mut store = state.traces.write().unwrap();
-    let count = store.len();
-    store.clear();
-    info!(cleared = count, "traces cleared");
-    StatusCode::NO_CONTENT
+    
+    match db::clear_traces(&state.db).await {
+        Ok(count) => {
+            info!(cleared = count, "traces cleared");
+            StatusCode::NO_CONTENT
+        }
+        Err(e) => {
+            tracing::error!(error = %e, "failed to clear traces from database");
+            StatusCode::INTERNAL_SERVER_ERROR
+        }
+    }
 }
 
 /// Build a Trace object from trace_id and spans
@@ -302,13 +337,9 @@ pub fn build_trace(trace_id: &str, spans: &[Span]) -> Trace {
     }
 }
 
-/// Store spans in the trace store
-pub fn store_spans(state: &AppState, spans: Vec<Span>) {
-    let mut store = state.traces.write().unwrap();
-    for span in spans {
-        store
-            .entry(span.trace_id.clone())
-            .or_default()
-            .push(span);
+/// Store spans in the database
+pub async fn store_spans(state: &AppState, spans: Vec<Span>) {
+    if let Err(e) = db::store_spans(&state.db, spans).await {
+        tracing::error!(error = %e, "failed to store spans in database");
     }
 }

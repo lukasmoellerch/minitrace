@@ -10,22 +10,38 @@ minitrace is a lightweight trace collector and viewer that receives OpenTelemetr
 
 ## Architecture
 
-- **Backend**: Axum-based HTTP server that receives and stores traces in memory
+- **Backend**: Axum-based HTTP server that receives and stores traces and logs in SQLite
 - **Frontend**: Yew/WebAssembly application with canvas-based trace visualization
-- **Shared**: Common data types for spans and traces
+- **Shared**: Common data types for spans, traces, and logs
 
 ## Features
 
-- OTLP trace receiver supporting both protobuf and JSON formats
+- OTLP trace and log receiver supporting both protobuf and JSON formats
+- Persistent storage using SQLite database
 - Trace list with search functionality
 - Trace detail view with timeline and waterfall visualizations
+- Log viewer with search and filtering
 - Self-instrumented (the backend traces its own requests)
 
 ## Endpoints
 
-- `POST /v1/traces` - OTLP trace receiver
+### OTLP Receiver
+- `POST /v1/traces` - OTLP trace receiver (protobuf and JSON)
+- `POST /v1/logs` - OTLP log receiver (protobuf and JSON)
+
+### REST API
 - `GET /api/traces` - List all traces
 - `GET /api/traces/:id` - Get trace by ID
+- `DELETE /api/traces/:id` - Delete a trace
+- `DELETE /api/traces` - Clear all traces
+- `GET /api/logs` - List all logs
+- `GET /api/logs/:id` - Get log by ID
+- `DELETE /api/logs/:id` - Delete a log
+- `DELETE /api/logs` - Clear all logs
+
+### Demo Data
+- `POST /api/demo-traces` - Generate demo traces
+- `POST /api/demo-logs` - Generate demo logs
 
 ## Installation
 
@@ -81,7 +97,24 @@ The server starts on `http://127.0.0.1:3000`.
 
 ## Configuration
 
-Point any OpenTelemetry-compatible application to send traces to:
+### Database
+
+minitrace uses SQLite for persistent storage. By default, it creates a database file named `minitrace.db` in the current directory.
+
+You can customize the database location using the `MINITRACE_DB_PATH` environment variable:
+
+```sh
+# Use a custom database path
+MINITRACE_DB_PATH=/var/lib/minitrace/data.db ./target/release/backend
+
+# Use an in-memory database (data will be lost on restart)
+MINITRACE_DB_PATH=:memory: ./target/release/backend
 ```
-http://127.0.0.1:3000/v1/traces
+
+### OpenTelemetry
+
+Point any OpenTelemetry-compatible application to send traces and logs to:
+```
+Traces: http://127.0.0.1:3000/v1/traces
+Logs:   http://127.0.0.1:3000/v1/logs
 ```

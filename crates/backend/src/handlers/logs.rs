@@ -9,6 +9,7 @@ use serde::Deserialize;
 use shared::{LogRecord, LogSeverity, SearchQuery};
 use tracing::{info, instrument};
 
+use crate::db;
 use crate::state::AppState;
 
 /// Query parameters for log listing
@@ -23,8 +24,8 @@ pub async fn list_logs(
     State(state): State<AppState>,
     Query(query): Query<QueryParams>,
 ) -> Json<Vec<LogRecord>> {
-    // Read from store
-    let logs = read_logs_from_store(&state);
+    // Read from database
+    let logs = read_logs_from_store(&state).await;
 
     // Filter if search query provided
     let filtered = if let Some(ref q) = query.q {
@@ -45,9 +46,14 @@ pub async fn list_logs(
     Json(sorted)
 }
 
-fn read_logs_from_store(state: &AppState) -> Vec<LogRecord> {
-    let store = state.logs.read().unwrap();
-    store.clone()
+async fn read_logs_from_store(state: &AppState) -> Vec<LogRecord> {
+    match db::list_logs(&state.db).await {
+        Ok(logs) => logs,
+        Err(e) => {
+            tracing::error!(error = %e, "failed to list logs from database");
+            Vec::new()
+        }
+    }
 }
 
 fn sort_logs(mut logs: Vec<LogRecord>) -> Vec<LogRecord> {
@@ -240,15 +246,18 @@ pub async fn get_log(
 ) -> Result<Json<LogRecord>, StatusCode> {
     info!(log_id = %log_id, "fetching log");
 
-    let store = state.logs.read().unwrap();
-    match store.iter().find(|log| log.id == log_id) {
-        Some(log) => {
+    match db::get_log_by_id(&state.db, &log_id).await {
+        Ok(Some(log)) => {
             info!("log found");
-            Ok(Json(log.clone()))
+            Ok(Json(log))
         }
-        None => {
+        Ok(None) => {
             info!("log not found");
             Err(StatusCode::NOT_FOUND)
+        }
+        Err(e) => {
+            tracing::error!(error = %e, "failed to fetch log from database");
+            Err(StatusCode::INTERNAL_SERVER_ERROR)
         }
     }
 }
@@ -257,15 +266,20 @@ pub async fn get_log(
 #[instrument(name = "delete_log", skip(state), fields(otel.kind = "internal"))]
 pub async fn delete_log(State(state): State<AppState>, Path(log_id): Path<String>) -> StatusCode {
     info!(log_id = %log_id, "deleting log");
-    let mut store = state.logs.write().unwrap();
-    let initial_len = store.len();
-    store.retain(|log| log.id != log_id);
-    if store.len() < initial_len {
-        info!("log deleted");
-        StatusCode::NO_CONTENT
-    } else {
-        info!("log not found");
-        StatusCode::NOT_FOUND
+    
+    match db::delete_log(&state.db, &log_id).await {
+        Ok(true) => {
+            info!("log deleted");
+            StatusCode::NO_CONTENT
+        }
+        Ok(false) => {
+            info!("log not found");
+            StatusCode::NOT_FOUND
+        }
+        Err(e) => {
+            tracing::error!(error = %e, "failed to delete log from database");
+            StatusCode::INTERNAL_SERVER_ERROR
+        }
     }
 }
 
@@ -273,20 +287,22 @@ pub async fn delete_log(State(state): State<AppState>, Path(log_id): Path<String
 #[instrument(name = "clear_logs", skip(state), fields(otel.kind = "internal"))]
 pub async fn clear_logs(State(state): State<AppState>) -> StatusCode {
     info!("clearing all logs");
-    let mut store = state.logs.write().unwrap();
-    let count = store.len();
-    store.clear();
-    info!(cleared = count, "logs cleared");
-    StatusCode::NO_CONTENT
+    
+    match db::clear_logs(&state.db).await {
+        Ok(count) => {
+            info!(cleared = count, "logs cleared");
+            StatusCode::NO_CONTENT
+        }
+        Err(e) => {
+            tracing::error!(error = %e, "failed to clear logs from database");
+            StatusCode::INTERNAL_SERVER_ERROR
+        }
+    }
 }
 
-/// Store logs in the log store
-pub fn store_logs(state: &AppState, logs: Vec<LogRecord>) {
-    let mut store = state.logs.write().unwrap();
-    store.extend(logs);
-    // Keep only the most recent 10000 logs to prevent memory issues
-    if store.len() > 10000 {
-        store.sort_by(|a, b| b.timestamp_unix_nano.cmp(&a.timestamp_unix_nano));
-        store.truncate(10000);
+/// Store logs in the database
+pub async fn store_logs(state: &AppState, logs: Vec<LogRecord>) {
+    if let Err(e) = db::store_logs(&state.db, logs).await {
+        tracing::error!(error = %e, "failed to store logs in database");
     }
 }

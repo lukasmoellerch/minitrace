@@ -48,7 +48,7 @@ pub async fn generate_demo_traces(
         all_spans.extend(spans);
     }
 
-    store_spans(&state, all_spans);
+    store_spans(&state, all_spans).await;
     StatusCode::CREATED
 }
 
