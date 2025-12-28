@@ -1,44 +1,112 @@
 use gloo_net::http::Request;
 use gloo_timers::callback::Interval;
-use shared::LogRecord;
+use shared::{LogRecord, PaginatedResponse};
 use web_sys::js_sys;
 use yew::prelude::*;
 
 use crate::components::{Header, LogDetailPanel, LogListView};
 use crate::constants::API_BASE;
 
+const PAGE_SIZE: usize = 100;
+
 #[function_component(LogsPage)]
 pub fn logs_page() -> Html {
     let logs = use_state(Vec::<LogRecord>::new);
     let loading = use_state(|| true);
+    let loading_more = use_state(|| false);
     let auto_refresh = use_state(|| true);
     let search_query = use_state(String::new);
     let selected_log = use_state(|| Option::<LogRecord>::None);
+    let total_count = use_state(|| 0_usize);
+    let has_more = use_state(|| false);
+    let current_offset = use_state(|| 0_usize);
 
+    // Fetch logs (initial or refresh - resets to first page)
     let fetch_logs = {
         let logs = logs.clone();
         let loading = loading.clone();
         let search_query = search_query.clone();
+        let total_count = total_count.clone();
+        let has_more = has_more.clone();
+        let current_offset = current_offset.clone();
         Callback::from(move |_: ()| {
             let logs = logs.clone();
             let loading = loading.clone();
             let query = (*search_query).clone();
+            let total_count = total_count.clone();
+            let has_more = has_more.clone();
+            let current_offset = current_offset.clone();
             wasm_bindgen_futures::spawn_local(async move {
                 let url = if query.is_empty() {
-                    format!("{}/logs", API_BASE)
+                    format!("{}/logs?offset=0&limit={}", API_BASE, PAGE_SIZE)
                 } else {
                     format!(
-                        "{}/logs?q={}",
+                        "{}/logs?q={}&offset=0&limit={}",
                         API_BASE,
-                        js_sys::encode_uri_component(&query)
+                        js_sys::encode_uri_component(&query),
+                        PAGE_SIZE
                     )
                 };
                 if let Ok(resp) = Request::get(&url).send().await {
-                    if let Ok(fetched) = resp.json::<Vec<LogRecord>>().await {
-                        logs.set(fetched);
+                    if let Ok(paginated) = resp.json::<PaginatedResponse<LogRecord>>().await {
+                        logs.set(paginated.items);
+                        total_count.set(paginated.total);
+                        has_more.set(paginated.has_more);
+                        current_offset.set(paginated.limit);
                     }
                 }
                 loading.set(false);
+            });
+        })
+    };
+
+    // Load more logs (pagination)
+    let load_more = {
+        let logs = logs.clone();
+        let loading_more = loading_more.clone();
+        let search_query = search_query.clone();
+        let total_count = total_count.clone();
+        let has_more = has_more.clone();
+        let current_offset = current_offset.clone();
+        Callback::from(move |_: ()| {
+            let logs = logs.clone();
+            let loading_more = loading_more.clone();
+            let query = (*search_query).clone();
+            let offset = *current_offset;
+            let total_count = total_count.clone();
+            let has_more = has_more.clone();
+            let current_offset = current_offset.clone();
+
+            // Don't load if already loading
+            if *loading_more {
+                return;
+            }
+
+            loading_more.set(true);
+            wasm_bindgen_futures::spawn_local(async move {
+                let url = if query.is_empty() {
+                    format!("{}/logs?offset={}&limit={}", API_BASE, offset, PAGE_SIZE)
+                } else {
+                    format!(
+                        "{}/logs?q={}&offset={}&limit={}",
+                        API_BASE,
+                        js_sys::encode_uri_component(&query),
+                        offset,
+                        PAGE_SIZE
+                    )
+                };
+                if let Ok(resp) = Request::get(&url).send().await {
+                    if let Ok(paginated) = resp.json::<PaginatedResponse<LogRecord>>().await {
+                        // Append new logs to existing
+                        let mut current_logs = (*logs).clone();
+                        current_logs.extend(paginated.items);
+                        logs.set(current_logs);
+                        total_count.set(paginated.total);
+                        has_more.set(paginated.has_more);
+                        current_offset.set(offset + paginated.limit);
+                    }
+                }
+                loading_more.set(false);
             });
         })
     };
@@ -52,7 +120,7 @@ pub fn logs_page() -> Html {
         });
     }
 
-    // Auto-refresh
+    // Auto-refresh (only refreshes first page to avoid complexity)
     {
         let fetch_logs = fetch_logs.clone();
         let query = (*search_query).clone();
@@ -66,7 +134,7 @@ pub fn logs_page() -> Html {
         });
     }
 
-    // Re-fetch when search query changes
+    // Re-fetch when search query changes (reset to first page)
     {
         let fetch_logs = fetch_logs.clone();
         let query = (*search_query).clone();
@@ -79,9 +147,15 @@ pub fn logs_page() -> Html {
     let on_clear = {
         let logs = logs.clone();
         let selected_log = selected_log.clone();
+        let total_count = total_count.clone();
+        let has_more = has_more.clone();
+        let current_offset = current_offset.clone();
         Callback::from(move |_: MouseEvent| {
             let logs = logs.clone();
             let selected_log = selected_log.clone();
+            let total_count = total_count.clone();
+            let has_more = has_more.clone();
+            let current_offset = current_offset.clone();
             wasm_bindgen_futures::spawn_local(async move {
                 if Request::delete(&format!("{}/logs", API_BASE))
                     .send()
@@ -90,6 +164,9 @@ pub fn logs_page() -> Html {
                 {
                     logs.set(vec![]);
                     selected_log.set(None);
+                    total_count.set(0);
+                    has_more.set(false);
+                    current_offset.set(0);
                 }
             });
         })
@@ -136,6 +213,10 @@ pub fn logs_page() -> Html {
                         on_search_input={on_search_input}
                         on_select={on_select}
                         selected_log_id={(*selected_log).as_ref().map(|l| l.id.clone())}
+                        total_count={*total_count}
+                        has_more={*has_more}
+                        on_load_more={Some(load_more)}
+                        loading_more={*loading_more}
                     />
                     if let Some(log) = (*selected_log).clone() {
                         <LogDetailPanel log={log} on_close={on_close_panel} />
