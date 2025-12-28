@@ -58,8 +58,15 @@ if ! have cargo || ! have rustup; then
     exit 1
   fi
   curl -fsSL https://sh.rustup.rs | sh -s -- -y
+  # Source the cargo env file from wherever it was installed.
+  # CARGO_HOME defaults to $HOME/.cargo but may be overridden (e.g., in Docker).
   # shellcheck disable=SC1090
-  source "$HOME/.cargo/env"
+  CARGO_ENV="${CARGO_HOME:-$HOME/.cargo}/env"
+  if [[ -f "$CARGO_ENV" ]]; then
+    source "$CARGO_ENV"
+  else
+    echo "warning: $CARGO_ENV not found; ensure cargo is in PATH" >&2
+  fi
 fi
 
 # Ensure a sufficiently new toolchain for trunk/wasm tooling.
