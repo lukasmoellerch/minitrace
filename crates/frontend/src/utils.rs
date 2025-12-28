@@ -28,6 +28,24 @@ pub fn format_relative_time(timestamp_ns: u64) -> String {
     }
 }
 
+pub fn format_timestamp(timestamp_ns: u64) -> String {
+    let date = js_sys::Date::new_0();
+    date.set_time((timestamp_ns / 1_000_000) as f64);
+    
+    let year = date.get_full_year();
+    let month = date.get_month() + 1;
+    let day = date.get_date();
+    let hours = date.get_hours();
+    let minutes = date.get_minutes();
+    let seconds = date.get_seconds();
+    let ms = date.get_milliseconds();
+    
+    format!(
+        "{:04}-{:02}-{:02} {:02}:{:02}:{:02}.{:03}",
+        year, month, day, hours, minutes, seconds, ms
+    )
+}
+
 pub fn format_duration(ms: f64) -> String {
     if ms < 0.001 {
         format!("{:.0}ns", ms * 1_000_000.0)
