@@ -23,6 +23,7 @@ use tracing::{info, info_span, Level, Span as TracingSpan};
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
 
 mod assets;
+mod db;
 mod demo;
 mod handlers;
 mod otlp;
@@ -158,12 +159,29 @@ fn build_router(state: AppState) -> Router {
 
 #[tokio::main]
 async fn main() {
-    let state = AppState::new();
+    // Initialize database
+    let db_path = std::env::var("MINITRACE_DB_PATH").unwrap_or_else(|_| "minitrace.db".to_string());
+    
+    println!("Minitrace - OpenTelemetry Trace & Log Viewer");
+    println!();
+    println!("Initializing SQLite database at: {}", db_path);
+    
+    let db_pool = match db::init_db(&db_path).await {
+        Ok(pool) => {
+            println!("Database initialized successfully");
+            pool
+        }
+        Err(e) => {
+            eprintln!("Failed to initialize database: {}", e);
+            std::process::exit(1);
+        }
+    };
+
+    let state = AppState::new(db_pool);
     let app = build_router(state);
 
     let addr = SocketAddr::from(([127, 0, 0, 1], 3000));
 
-    println!("Minitrace - OpenTelemetry Trace & Log Viewer");
     println!();
     println!("Server:             http://{}", addr);
     println!("OTLP traces:        http://{}/v1/traces", addr);

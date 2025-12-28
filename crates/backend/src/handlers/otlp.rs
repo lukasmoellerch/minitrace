@@ -35,7 +35,7 @@ pub async fn receive_otlp_traces(
     match result {
         Ok(spans) => {
             if !spans.is_empty() {
-                store_spans(&state, spans);
+                store_spans(&state, spans).await;
             }
             StatusCode::OK
         }
@@ -65,7 +65,7 @@ pub async fn receive_otlp_logs(
     match result {
         Ok(logs) => {
             if !logs.is_empty() {
-                store_logs(&state, logs);
+                store_logs(&state, logs).await;
             }
             StatusCode::OK
         }

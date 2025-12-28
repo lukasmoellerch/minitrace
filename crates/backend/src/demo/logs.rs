@@ -47,7 +47,7 @@ pub async fn generate_demo_logs(
         all_logs.extend(logs);
     }
 
-    store_logs(&state, all_logs);
+    store_logs(&state, all_logs).await;
     StatusCode::CREATED
 }
 
