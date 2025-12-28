@@ -19,7 +19,7 @@ use opentelemetry_sdk::{
 use rand::Rng;
 use rust_embed::Embed;
 use serde::Deserialize;
-use shared::{LogAttribute, LogRecord, LogSeverity, PaginatedResponse, SearchQuery, Span, SpanAttribute, SpanStatus, Trace};
+use shared::{LogAttribute, LogRecord, LogSeverity, CursorPaginatedResponse, SearchQuery, Span, SpanAttribute, SpanStatus, Trace};
 use std::{
     collections::HashMap,
     net::SocketAddr,
@@ -58,9 +58,12 @@ pub struct QueryParams {
 
 #[derive(Debug, Deserialize)]
 pub struct LogQueryParams {
+    /// Search query string
     pub q: Option<String>,
-    #[serde(default)]
-    pub offset: usize,
+    /// Cursor: fetch logs with timestamp before this value (nanoseconds)
+    /// For first page, omit this parameter
+    pub cursor: Option<u64>,
+    /// Maximum number of items to return
     #[serde(default = "default_log_limit")]
     pub limit: usize,
 }
@@ -524,7 +527,7 @@ fn build_trace(trace_id: &str, spans: &[Span]) -> Trace {
 async fn list_logs(
     State(state): State<AppState>,
     Query(query): Query<LogQueryParams>,
-) -> Json<PaginatedResponse<LogRecord>> {
+) -> Json<CursorPaginatedResponse<LogRecord>> {
     // Read from store
     let logs = read_logs_from_store(&state);
 
@@ -540,28 +543,58 @@ async fn list_logs(
         logs
     };
 
-    // Sort by timestamp descending
+    // Sort by timestamp descending (newest first)
     let sorted = sort_logs(filtered);
     let total = sorted.len();
 
-    // Apply pagination
-    let offset = query.offset;
+    // Apply cursor-based pagination
+    // Cursor is the timestamp - we fetch logs with timestamp < cursor
     let limit = query.limit.min(1000); // Cap at 1000 for safety
-    let paginated: Vec<LogRecord> = sorted
-        .into_iter()
-        .skip(offset)
-        .take(limit)
-        .collect();
+    
+    let paginated: Vec<LogRecord> = if let Some(cursor) = query.cursor {
+        // Find logs with timestamp before the cursor
+        sorted
+            .into_iter()
+            .filter(|log| {
+                let ts = get_log_timestamp_for_sort(log);
+                ts < cursor
+            })
+            .take(limit)
+            .collect()
+    } else {
+        // First page - just take the first `limit` items
+        sorted.into_iter().take(limit).collect()
+    };
+
+    // Determine next cursor (timestamp of the last item in this page)
+    let next_cursor = if paginated.len() == limit {
+        paginated.last().map(|log| get_log_timestamp_for_sort(log))
+    } else {
+        None
+    };
+    
+    let has_more = next_cursor.is_some();
 
     info!(
         total = total,
-        offset = offset,
+        cursor = ?query.cursor,
         limit = limit,
         returned = paginated.len(),
-        "returning paginated logs"
+        has_more = has_more,
+        "returning cursor-paginated logs"
     );
     
-    Json(PaginatedResponse::new(paginated, total, offset, limit))
+    Json(CursorPaginatedResponse::new(paginated, total, next_cursor, has_more))
+}
+
+/// Get the timestamp to use for sorting/pagination
+/// Prefers timestamp_unix_nano, falls back to observed_timestamp_unix_nano
+fn get_log_timestamp_for_sort(log: &LogRecord) -> u64 {
+    if log.timestamp_unix_nano > 0 {
+        log.timestamp_unix_nano
+    } else {
+        log.observed_timestamp_unix_nano
+    }
 }
 
 fn read_logs_from_store(state: &AppState) -> Vec<LogRecord> {
