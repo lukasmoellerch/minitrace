@@ -92,7 +92,7 @@ fn convert_proto_span(
             value: kv
                 .value
                 .as_ref()
-                .map(|v| format_any_value(v))
+                .map(format_any_value)
                 .unwrap_or_default(),
         })
         .collect();

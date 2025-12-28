@@ -24,6 +24,7 @@ pub struct HeaderProps {
 #[function_component(Header)]
 pub fn header(props: &HeaderProps) -> Html {
     let navigator = use_navigator().unwrap();
+    let route = use_route::<Route>();
 
     let on_back = {
         let navigator = navigator.clone();
@@ -31,6 +32,9 @@ pub fn header(props: &HeaderProps) -> Html {
             navigator.push(&Route::Traces);
         })
     };
+
+    // Check if we're on a logs-related page
+    let is_logs_page = matches!(route, Some(Route::Logs) | Some(Route::LogDetail { .. }));
 
     html! {
         <header class="header">
@@ -83,7 +87,21 @@ pub fn header(props: &HeaderProps) -> Html {
                     <>
                         <Link<Route> to={Route::Home} classes="logo">{"minitrace"}</Link<Route>>
                         <span class="sep">{"|"}</span>
-                        <span class="subtitle">{"opentelemetry trace viewer"}</span>
+                        <span class="subtitle">{"opentelemetry trace & log viewer"}</span>
+                        <nav class="header-nav">
+                            <Link<Route> 
+                                to={Route::Traces} 
+                                classes={classes!("nav-link", (!is_logs_page).then_some("active"))}
+                            >
+                                {"traces"}
+                            </Link<Route>>
+                            <Link<Route> 
+                                to={Route::Logs} 
+                                classes={classes!("nav-link", is_logs_page.then_some("active"))}
+                            >
+                                {"logs"}
+                            </Link<Route>>
+                        </nav>
                     </>
                 }
             }}

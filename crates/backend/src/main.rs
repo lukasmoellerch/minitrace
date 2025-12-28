@@ -8,12 +8,18 @@ use axum::{
     Json, Router,
 };
 use opentelemetry::trace::TracerProvider;
+use opentelemetry::KeyValue;
+use opentelemetry_appender_tracing::layer::OpenTelemetryTracingBridge;
 use opentelemetry_otlp::WithExportConfig;
-use opentelemetry_sdk::{trace::TracerProvider as SdkTracerProvider, Resource};
+use opentelemetry_sdk::{
+    logs::LoggerProvider,
+    trace::TracerProvider as SdkTracerProvider,
+    Resource,
+};
 use rand::Rng;
 use rust_embed::Embed;
 use serde::Deserialize;
-use shared::{Span, SpanAttribute, SpanStatus, Trace};
+use shared::{LogAttribute, LogRecord, LogSeverity, SearchQuery, Span, SpanAttribute, SpanStatus, Trace};
 use std::{
     collections::HashMap,
     net::SocketAddr,
@@ -29,6 +35,7 @@ use tracing::{info, info_span, instrument, Level, Span as TracingSpan};
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
 
 mod otlp;
+mod otlp_logs;
 
 #[derive(Embed)]
 #[folder = "../frontend/dist"]
@@ -36,14 +43,16 @@ mod otlp;
 struct Assets;
 
 type TraceStore = Arc<RwLock<HashMap<String, Vec<Span>>>>;
+type LogStore = Arc<RwLock<Vec<LogRecord>>>;
 
 #[derive(Clone)]
 pub struct AppState {
     pub traces: TraceStore,
+    pub logs: LogStore,
 }
 
 #[derive(Debug, Deserialize)]
-pub struct SearchQuery {
+pub struct QueryParams {
     pub q: Option<String>,
 }
 
@@ -80,27 +89,43 @@ async fn serve_static(uri: Uri) -> impl IntoResponse {
 }
 
 fn init_tracing() {
-    // Create OTLP HTTP exporter that sends to ourselves
-    let exporter = opentelemetry_otlp::SpanExporter::builder()
+    let resource = Resource::new(vec![KeyValue::new("service.name", "minitrace")]);
+
+    // Create OTLP HTTP exporter for traces that sends to ourselves
+    let trace_exporter = opentelemetry_otlp::SpanExporter::builder()
         .with_http()
         .with_endpoint("http://127.0.0.1:3000/v1/traces")
         .with_timeout(Duration::from_secs(3))
         .build()
-        .expect("Failed to create OTLP exporter");
+        .expect("Failed to create OTLP trace exporter");
 
     // Build the tracer provider
-    let provider = SdkTracerProvider::builder()
-        .with_batch_exporter(exporter, opentelemetry_sdk::runtime::Tokio)
-        .with_resource(Resource::new(vec![opentelemetry::KeyValue::new(
-            "service.name",
-            "minitrace",
-        )]))
+    let tracer_provider = SdkTracerProvider::builder()
+        .with_batch_exporter(trace_exporter, opentelemetry_sdk::runtime::Tokio)
+        .with_resource(resource.clone())
         .build();
 
-    let tracer = provider.tracer("minitrace");
+    let tracer = tracer_provider.tracer("minitrace");
 
-    // Create the OpenTelemetry layer
-    let otel_layer = tracing_opentelemetry::layer().with_tracer(tracer);
+    // Create the OpenTelemetry tracing layer for spans
+    let otel_trace_layer = tracing_opentelemetry::layer().with_tracer(tracer);
+
+    // Create OTLP HTTP exporter for logs that sends to ourselves
+    let log_exporter = opentelemetry_otlp::LogExporter::builder()
+        .with_http()
+        .with_endpoint("http://127.0.0.1:3000/v1/logs")
+        .with_timeout(Duration::from_secs(3))
+        .build()
+        .expect("Failed to create OTLP log exporter");
+
+    // Build the logger provider
+    let logger_provider = LoggerProvider::builder()
+        .with_batch_exporter(log_exporter, opentelemetry_sdk::runtime::Tokio)
+        .with_resource(resource)
+        .build();
+
+    // Create the OpenTelemetry logs layer that bridges tracing events to OTLP logs
+    let otel_logs_layer = OpenTelemetryTracingBridge::new(&logger_provider);
 
     // Initialize tracing subscriber
     tracing_subscriber::registry()
@@ -110,15 +135,17 @@ fn init_tracing() {
                 .with_level(true),
         )
         .with(tracing_subscriber::EnvFilter::new("info,tower_http=debug"))
-        .with(otel_layer)
+        .with(otel_trace_layer)
+        .with(otel_logs_layer)
         .init();
 }
 
 #[tokio::main]
 async fn main() {
     let traces: TraceStore = Arc::new(RwLock::new(HashMap::new()));
+    let logs: LogStore = Arc::new(RwLock::new(Vec::new()));
 
-    let state = AppState { traces };
+    let state = AppState { traces, logs };
 
     let cors = CorsLayer::new()
         .allow_origin(Any)
@@ -167,10 +194,16 @@ async fn main() {
             get(get_trace).delete(delete_trace),
         )
         .route("/api/traces", axum::routing::delete(clear_traces))
-        // Demo traces endpoint
+        // Log API (for frontend)
+        .route("/api/logs", get(list_logs))
+        .route("/api/logs/{log_id}", get(get_log).delete(delete_log))
+        .route("/api/logs", axum::routing::delete(clear_logs))
+        // Demo data endpoints
         .route("/api/demo-traces", post(generate_demo_traces))
-        // OTLP receiver endpoint
+        .route("/api/demo-logs", post(generate_demo_logs))
+        // OTLP receiver endpoints
         .route("/v1/traces", post(receive_otlp_traces))
+        .route("/v1/logs", post(receive_otlp_logs))
         .layer(trace_layer)
         .layer(cors)
         .with_state(state)
@@ -179,13 +212,15 @@ async fn main() {
 
     let addr = SocketAddr::from(([127, 0, 0, 1], 3000));
 
-    println!("Minitrace - OpenTelemetry Trace Viewer");
+    println!("Minitrace - OpenTelemetry Trace & Log Viewer");
     println!();
-    println!("Server:        http://{}", addr);
-    println!("OTLP endpoint: http://{}/v1/traces", addr);
-    println!("Trace API:     http://{}/api/traces", addr);
+    println!("Server:             http://{}", addr);
+    println!("OTLP traces:        http://{}/v1/traces", addr);
+    println!("OTLP logs:          http://{}/v1/logs", addr);
+    println!("Trace API:          http://{}/api/traces", addr);
+    println!("Log API:            http://{}/api/logs", addr);
     println!();
-    println!("Configure your application to send traces to the OTLP endpoint.");
+    println!("Configure your application to send traces and logs to the OTLP endpoints.");
     println!();
 
     let listener = tokio::net::TcpListener::bind(addr).await.unwrap();
@@ -205,7 +240,7 @@ async fn main() {
 #[instrument(name = "list_traces", skip(state, query), fields(otel.kind = "internal"))]
 async fn list_traces(
     State(state): State<AppState>,
-    Query(query): Query<SearchQuery>,
+    Query(query): Query<QueryParams>,
 ) -> Json<Vec<Trace>> {
     // Read from store
     let traces = read_traces_from_store(&state).await;
@@ -215,7 +250,8 @@ async fn list_traces(
         if q.is_empty() {
             traces
         } else {
-            filter_traces(traces, q).await
+            let search = SearchQuery::parse(q);
+            filter_traces_with_query(traces, &search)
         }
     } else {
         traces
@@ -243,50 +279,144 @@ async fn sort_traces(mut traces: Vec<Trace>) -> Vec<Trace> {
     traces
 }
 
-#[instrument(name = "filter_traces", skip_all, fields(otel.kind = "internal"))]
-async fn filter_traces(traces: Vec<Trace>, query: &str) -> Vec<Trace> {
-    let query_lower = query.to_lowercase();
+/// Filter traces using the structured SearchQuery with operators
+fn filter_traces_with_query(traces: Vec<Trace>, query: &SearchQuery) -> Vec<Trace> {
+    if query.is_empty() {
+        return traces;
+    }
 
     traces
         .into_iter()
-        .filter(|trace| {
-            // Check trace-level fields
-            if trace.service_name.to_lowercase().contains(&query_lower) {
-                return true;
-            }
-            if trace.root_span_name.to_lowercase().contains(&query_lower) {
-                return true;
-            }
-            if trace.trace_id.to_lowercase().contains(&query_lower) {
-                return true;
-            }
-
-            // Check individual spans
-            for span in &trace.spans {
-                if span.name.to_lowercase().contains(&query_lower) {
-                    return true;
-                }
-                if span.service_name.to_lowercase().contains(&query_lower) {
-                    return true;
-                }
-                if span.span_id.to_lowercase().contains(&query_lower) {
-                    return true;
-                }
-
-                // Check span attributes
-                for attr in &span.attributes {
-                    if attr.key.to_lowercase().contains(&query_lower) {
-                        return true;
-                    }
-                    if attr.value.to_lowercase().contains(&query_lower) {
-                        return true;
-                    }
-                }
-            }
-
-            false
-        })
+        .filter(|trace| trace_matches_query(trace, query))
         .collect()
+}
+
+/// Check if a trace matches the given search query
+fn trace_matches_query(trace: &Trace, query: &SearchQuery) -> bool {
+    // Check service filter
+    if let Some(ref service) = query.service {
+        let service_lower = service.to_lowercase();
+        let matches_trace = trace.service_name.to_lowercase().contains(&service_lower);
+        let matches_span = trace
+            .spans
+            .iter()
+            .any(|s| s.service_name.to_lowercase().contains(&service_lower));
+        if !matches_trace && !matches_span {
+            return false;
+        }
+    }
+
+    // Check trace_id filter
+    if let Some(ref trace_id) = query.trace_id {
+        if !trace.trace_id.to_lowercase().contains(&trace_id.to_lowercase()) {
+            return false;
+        }
+    }
+
+    // Check span_id filter
+    if let Some(ref span_id) = query.span_id {
+        let span_lower = span_id.to_lowercase();
+        if !trace.spans.iter().any(|s| s.span_id.to_lowercase().contains(&span_lower)) {
+            return false;
+        }
+    }
+
+    // Check operation/name filter
+    if let Some(ref operation) = query.operation {
+        let op_lower = operation.to_lowercase();
+        let matches_root = trace.root_span_name.to_lowercase().contains(&op_lower);
+        let matches_span = trace.spans.iter().any(|s| s.name.to_lowercase().contains(&op_lower));
+        if !matches_root && !matches_span {
+            return false;
+        }
+    }
+
+    // Check status filter
+    if let Some(ref status) = query.status {
+        let status_lower = status.to_lowercase();
+        let has_status = trace.spans.iter().any(|s| {
+            match &s.status {
+                SpanStatus::Ok => status_lower == "ok",
+                SpanStatus::Error => status_lower == "error",
+                SpanStatus::Unset => status_lower == "unset",
+            }
+        });
+        if !has_status {
+            return false;
+        }
+    }
+
+    // Check duration_min filter
+    if let Some(min_ms) = query.duration_min {
+        if trace.duration_ms < min_ms {
+            return false;
+        }
+    }
+
+    // Check duration_max filter
+    if let Some(max_ms) = query.duration_max {
+        if trace.duration_ms > max_ms {
+            return false;
+        }
+    }
+
+    // Check attribute filters
+    for (key, value) in &query.attributes {
+        let key_lower = key.to_lowercase();
+        let value_lower = value.to_lowercase();
+        let has_attr = trace.spans.iter().any(|s| {
+            s.attributes.iter().any(|attr| {
+                attr.key.to_lowercase().contains(&key_lower)
+                    && attr.value.to_lowercase().contains(&value_lower)
+            })
+        });
+        if !has_attr {
+            return false;
+        }
+    }
+
+    // Check free text filter (matches any field)
+    if let Some(ref text) = query.text {
+        let text_lower = text.to_lowercase();
+        
+        // Check trace-level fields
+        if trace.service_name.to_lowercase().contains(&text_lower) {
+            return true;
+        }
+        if trace.root_span_name.to_lowercase().contains(&text_lower) {
+            return true;
+        }
+        if trace.trace_id.to_lowercase().contains(&text_lower) {
+            return true;
+        }
+
+        // Check individual spans
+        for span in &trace.spans {
+            if span.name.to_lowercase().contains(&text_lower) {
+                return true;
+            }
+            if span.service_name.to_lowercase().contains(&text_lower) {
+                return true;
+            }
+            if span.span_id.to_lowercase().contains(&text_lower) {
+                return true;
+            }
+
+            // Check span attributes
+            for attr in &span.attributes {
+                if attr.key.to_lowercase().contains(&text_lower) {
+                    return true;
+                }
+                if attr.value.to_lowercase().contains(&text_lower) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    true
 }
 
 #[instrument(name = "get_trace", skip(state), fields(otel.kind = "internal"))]
@@ -375,6 +505,237 @@ fn build_trace(trace_id: &str, spans: &[Span]) -> Trace {
     }
 }
 
+// ============ Log API Handlers ============
+
+#[instrument(name = "list_logs", skip(state, query), fields(otel.kind = "internal"))]
+async fn list_logs(
+    State(state): State<AppState>,
+    Query(query): Query<QueryParams>,
+) -> Json<Vec<LogRecord>> {
+    // Read from store
+    let logs = read_logs_from_store(&state);
+
+    // Filter if search query provided
+    let filtered = if let Some(ref q) = query.q {
+        if q.is_empty() {
+            logs
+        } else {
+            let search = SearchQuery::parse(q);
+            filter_logs_with_query(logs, &search)
+        }
+    } else {
+        logs
+    };
+
+    // Sort by timestamp descending
+    let sorted = sort_logs(filtered);
+
+    info!(count = sorted.len(), "returning logs");
+    Json(sorted)
+}
+
+fn read_logs_from_store(state: &AppState) -> Vec<LogRecord> {
+    let store = state.logs.read().unwrap();
+    store.clone()
+}
+
+fn sort_logs(mut logs: Vec<LogRecord>) -> Vec<LogRecord> {
+    logs.sort_by(|a, b| b.timestamp_unix_nano.cmp(&a.timestamp_unix_nano));
+    logs
+}
+
+/// Filter logs using the structured SearchQuery with operators
+fn filter_logs_with_query(logs: Vec<LogRecord>, query: &SearchQuery) -> Vec<LogRecord> {
+    if query.is_empty() {
+        return logs;
+    }
+
+    logs.into_iter()
+        .filter(|log| log_matches_query(log, query))
+        .collect()
+}
+
+/// Check if a log record matches the given search query
+fn log_matches_query(log: &LogRecord, query: &SearchQuery) -> bool {
+    // Check service filter
+    if let Some(ref service) = query.service {
+        if !log.service_name.to_lowercase().contains(&service.to_lowercase()) {
+            return false;
+        }
+    }
+
+    // Check trace_id filter
+    if let Some(ref trace_id) = query.trace_id {
+        match &log.trace_id {
+            Some(log_trace_id) => {
+                if !log_trace_id.to_lowercase().contains(&trace_id.to_lowercase()) {
+                    return false;
+                }
+            }
+            None => return false,
+        }
+    }
+
+    // Check span_id filter
+    if let Some(ref span_id) = query.span_id {
+        match &log.span_id {
+            Some(log_span_id) => {
+                if !log_span_id.to_lowercase().contains(&span_id.to_lowercase()) {
+                    return false;
+                }
+            }
+            None => return false,
+        }
+    }
+
+    // Check level/severity filter
+    if let Some(ref level) = query.level {
+        let level_lower = level.to_lowercase();
+        let log_level = log.severity.as_str().to_lowercase();
+        let log_text = log.severity_text.to_lowercase();
+        
+        // Match by level name
+        let matches = log_level.contains(&level_lower) || log_text.contains(&level_lower);
+        
+        // Also support >= comparisons like "error" matching error and fatal
+        let severity_matches = match level_lower.as_str() {
+            "trace" => matches!(log.severity, LogSeverity::Trace | LogSeverity::Trace2 | LogSeverity::Trace3 | LogSeverity::Trace4),
+            "debug" => matches!(log.severity, LogSeverity::Debug | LogSeverity::Debug2 | LogSeverity::Debug3 | LogSeverity::Debug4),
+            "info" => matches!(log.severity, LogSeverity::Info | LogSeverity::Info2 | LogSeverity::Info3 | LogSeverity::Info4),
+            "warn" | "warning" => matches!(log.severity, LogSeverity::Warn | LogSeverity::Warn2 | LogSeverity::Warn3 | LogSeverity::Warn4),
+            "error" => matches!(log.severity, LogSeverity::Error | LogSeverity::Error2 | LogSeverity::Error3 | LogSeverity::Error4),
+            "fatal" => matches!(log.severity, LogSeverity::Fatal | LogSeverity::Fatal2 | LogSeverity::Fatal3 | LogSeverity::Fatal4),
+            _ => matches,
+        };
+        
+        if !severity_matches {
+            return false;
+        }
+    }
+
+    // Check attribute filters
+    for (key, value) in &query.attributes {
+        let key_lower = key.to_lowercase();
+        let value_lower = value.to_lowercase();
+        let has_attr = log.attributes.iter().any(|attr| {
+            attr.key.to_lowercase().contains(&key_lower)
+                && attr.value.to_lowercase().contains(&value_lower)
+        }) || log.resource_attributes.iter().any(|attr| {
+            attr.key.to_lowercase().contains(&key_lower)
+                && attr.value.to_lowercase().contains(&value_lower)
+        });
+        if !has_attr {
+            return false;
+        }
+    }
+
+    // Check free text filter (matches any field)
+    if let Some(ref text) = query.text {
+        let text_lower = text.to_lowercase();
+        
+        // Check log fields
+        if log.body.to_lowercase().contains(&text_lower) {
+            return true;
+        }
+        if log.service_name.to_lowercase().contains(&text_lower) {
+            return true;
+        }
+        if log.severity_text.to_lowercase().contains(&text_lower) {
+            return true;
+        }
+        if log.severity.as_str().to_lowercase().contains(&text_lower) {
+            return true;
+        }
+        if let Some(ref trace_id) = log.trace_id {
+            if trace_id.to_lowercase().contains(&text_lower) {
+                return true;
+            }
+        }
+        if let Some(ref span_id) = log.span_id {
+            if span_id.to_lowercase().contains(&text_lower) {
+                return true;
+            }
+        }
+
+        // Check attributes
+        for attr in &log.attributes {
+            if attr.key.to_lowercase().contains(&text_lower) {
+                return true;
+            }
+            if attr.value.to_lowercase().contains(&text_lower) {
+                return true;
+            }
+        }
+        for attr in &log.resource_attributes {
+            if attr.key.to_lowercase().contains(&text_lower) {
+                return true;
+            }
+            if attr.value.to_lowercase().contains(&text_lower) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    true
+}
+
+#[instrument(name = "get_log", skip(state), fields(otel.kind = "internal"))]
+async fn get_log(
+    State(state): State<AppState>,
+    Path(log_id): Path<String>,
+) -> Result<Json<LogRecord>, StatusCode> {
+    info!(log_id = %log_id, "fetching log");
+
+    let store = state.logs.read().unwrap();
+    match store.iter().find(|log| log.id == log_id) {
+        Some(log) => {
+            info!("log found");
+            Ok(Json(log.clone()))
+        }
+        None => {
+            info!("log not found");
+            Err(StatusCode::NOT_FOUND)
+        }
+    }
+}
+
+#[instrument(name = "delete_log", skip(state), fields(otel.kind = "internal"))]
+async fn delete_log(State(state): State<AppState>, Path(log_id): Path<String>) -> StatusCode {
+    info!(log_id = %log_id, "deleting log");
+    let mut store = state.logs.write().unwrap();
+    let initial_len = store.len();
+    store.retain(|log| log.id != log_id);
+    if store.len() < initial_len {
+        info!("log deleted");
+        StatusCode::NO_CONTENT
+    } else {
+        info!("log not found");
+        StatusCode::NOT_FOUND
+    }
+}
+
+#[instrument(name = "clear_logs", skip(state), fields(otel.kind = "internal"))]
+async fn clear_logs(State(state): State<AppState>) -> StatusCode {
+    info!("clearing all logs");
+    let mut store = state.logs.write().unwrap();
+    let count = store.len();
+    store.clear();
+    info!(cleared = count, "logs cleared");
+    StatusCode::NO_CONTENT
+}
+
+fn store_logs(state: &AppState, logs: Vec<LogRecord>) {
+    let mut store = state.logs.write().unwrap();
+    store.extend(logs);
+    // Keep only the most recent 10000 logs to prevent memory issues
+    if store.len() > 10000 {
+        store.sort_by(|a, b| b.timestamp_unix_nano.cmp(&a.timestamp_unix_nano));
+        store.truncate(10000);
+    }
+}
+
 // ============ OTLP Receiver ============
 
 // Note: We don't instrument receive_otlp_traces to avoid infinite recursion
@@ -411,8 +772,36 @@ fn store_spans(state: &AppState, spans: Vec<Span>) {
     for span in spans {
         store
             .entry(span.trace_id.clone())
-            .or_insert_with(Vec::new)
+            .or_default()
             .push(span);
+    }
+}
+
+// OTLP logs receiver
+async fn receive_otlp_logs(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> StatusCode {
+    let content_type = headers
+        .get("content-type")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("");
+
+    let result = if content_type.contains("application/json") {
+        otlp_logs::parse_otlp_logs_json(&body)
+    } else {
+        otlp_logs::parse_otlp_logs_proto(&body)
+    };
+
+    match result {
+        Ok(logs) => {
+            if !logs.is_empty() {
+                store_logs(&state, logs);
+            }
+            StatusCode::OK
+        }
+        Err(_) => StatusCode::BAD_REQUEST,
     }
 }
 
@@ -3322,4 +3711,842 @@ fn generate_mega_distributed_trace() -> Vec<Span> {
     });
 
     spans
+}
+
+// ============ Demo Log Generation ============
+
+#[derive(Debug, Deserialize)]
+pub struct DemoLogsQuery {
+    pub count: Option<usize>,
+}
+
+async fn generate_demo_logs(
+    State(state): State<AppState>,
+    Query(query): Query<DemoLogsQuery>,
+) -> StatusCode {
+    let count = query.count.unwrap_or(20);
+    info!(count = count, "generating demo logs");
+
+    let mut all_logs = Vec::new();
+
+    for i in 0..count {
+        let log_type = i % 10;
+        let logs = match log_type {
+            0 => generate_api_request_logs(),
+            1 => generate_database_logs(),
+            2 => generate_error_logs(),
+            3 => generate_auth_logs(),
+            4 => generate_cache_logs(),
+            5 => generate_queue_logs(),
+            6 => generate_startup_logs(),
+            7 => generate_http_logs(),
+            8 => generate_debug_logs(),
+            _ => generate_mixed_severity_logs(),
+        };
+        all_logs.extend(logs);
+    }
+
+    store_logs(&state, all_logs);
+    StatusCode::CREATED
+}
+
+fn generate_log_id() -> String {
+    let mut rng = rand::rng();
+    format!("{:016x}", rng.random::<u64>())
+}
+
+/// API request logs with trace correlation
+fn generate_api_request_logs() -> Vec<LogRecord> {
+    let trace_id = generate_trace_id();
+    let span_id = generate_span_id();
+    let start = now_nanos();
+
+    vec![
+        LogRecord {
+            id: generate_log_id(),
+            timestamp_unix_nano: start,
+            observed_timestamp_unix_nano: start + 1000,
+            severity: LogSeverity::Info,
+            severity_text: "INFO".to_string(),
+            body: "Received POST /api/users request".to_string(),
+            service_name: "api-gateway".to_string(),
+            trace_id: Some(trace_id.clone()),
+            span_id: Some(span_id.clone()),
+            attributes: vec![
+                LogAttribute {
+                    key: "http.method".to_string(),
+                    value: "POST".to_string(),
+                },
+                LogAttribute {
+                    key: "http.path".to_string(),
+                    value: "/api/users".to_string(),
+                },
+                LogAttribute {
+                    key: "request.id".to_string(),
+                    value: format!("req_{}", generate_span_id()),
+                },
+            ],
+            resource_attributes: vec![
+                LogAttribute {
+                    key: "service.name".to_string(),
+                    value: "api-gateway".to_string(),
+                },
+                LogAttribute {
+                    key: "service.version".to_string(),
+                    value: "1.2.3".to_string(),
+                },
+            ],
+        },
+        LogRecord {
+            id: generate_log_id(),
+            timestamp_unix_nano: start + ms_to_nanos(5),
+            observed_timestamp_unix_nano: start + ms_to_nanos(5) + 1000,
+            severity: LogSeverity::Debug,
+            severity_text: "DEBUG".to_string(),
+            body: "Validating request payload".to_string(),
+            service_name: "api-gateway".to_string(),
+            trace_id: Some(trace_id.clone()),
+            span_id: Some(span_id.clone()),
+            attributes: vec![LogAttribute {
+                key: "validation.schema".to_string(),
+                value: "UserCreateRequest".to_string(),
+            }],
+            resource_attributes: vec![LogAttribute {
+                key: "service.name".to_string(),
+                value: "api-gateway".to_string(),
+            }],
+        },
+        LogRecord {
+            id: generate_log_id(),
+            timestamp_unix_nano: start + ms_to_nanos(120),
+            observed_timestamp_unix_nano: start + ms_to_nanos(120) + 1000,
+            severity: LogSeverity::Info,
+            severity_text: "INFO".to_string(),
+            body: "Request completed successfully".to_string(),
+            service_name: "api-gateway".to_string(),
+            trace_id: Some(trace_id),
+            span_id: Some(span_id),
+            attributes: vec![
+                LogAttribute {
+                    key: "http.status_code".to_string(),
+                    value: "201".to_string(),
+                },
+                LogAttribute {
+                    key: "response.time_ms".to_string(),
+                    value: "120".to_string(),
+                },
+            ],
+            resource_attributes: vec![LogAttribute {
+                key: "service.name".to_string(),
+                value: "api-gateway".to_string(),
+            }],
+        },
+    ]
+}
+
+/// Database operation logs
+fn generate_database_logs() -> Vec<LogRecord> {
+    let trace_id = generate_trace_id();
+    let span_id = generate_span_id();
+    let start = now_nanos();
+    let mut rng = rand::rng();
+    let query_time: u64 = rng.random_range(5..50);
+
+    vec![
+        LogRecord {
+            id: generate_log_id(),
+            timestamp_unix_nano: start,
+            observed_timestamp_unix_nano: start + 1000,
+            severity: LogSeverity::Debug,
+            severity_text: "DEBUG".to_string(),
+            body: "Executing SQL query: SELECT * FROM users WHERE id = $1".to_string(),
+            service_name: "user-service".to_string(),
+            trace_id: Some(trace_id.clone()),
+            span_id: Some(span_id.clone()),
+            attributes: vec![
+                LogAttribute {
+                    key: "db.system".to_string(),
+                    value: "postgresql".to_string(),
+                },
+                LogAttribute {
+                    key: "db.statement".to_string(),
+                    value: "SELECT * FROM users WHERE id = $1".to_string(),
+                },
+                LogAttribute {
+                    key: "db.name".to_string(),
+                    value: "users_db".to_string(),
+                },
+            ],
+            resource_attributes: vec![LogAttribute {
+                key: "service.name".to_string(),
+                value: "user-service".to_string(),
+            }],
+        },
+        LogRecord {
+            id: generate_log_id(),
+            timestamp_unix_nano: start + ms_to_nanos(query_time),
+            observed_timestamp_unix_nano: start + ms_to_nanos(query_time) + 1000,
+            severity: LogSeverity::Info,
+            severity_text: "INFO".to_string(),
+            body: format!("Query executed in {}ms, returned 1 row", query_time),
+            service_name: "user-service".to_string(),
+            trace_id: Some(trace_id),
+            span_id: Some(span_id),
+            attributes: vec![
+                LogAttribute {
+                    key: "db.rows_affected".to_string(),
+                    value: "1".to_string(),
+                },
+                LogAttribute {
+                    key: "db.duration_ms".to_string(),
+                    value: query_time.to_string(),
+                },
+            ],
+            resource_attributes: vec![LogAttribute {
+                key: "service.name".to_string(),
+                value: "user-service".to_string(),
+            }],
+        },
+    ]
+}
+
+/// Error logs
+fn generate_error_logs() -> Vec<LogRecord> {
+    let trace_id = generate_trace_id();
+    let span_id = generate_span_id();
+    let start = now_nanos();
+
+    vec![
+        LogRecord {
+            id: generate_log_id(),
+            timestamp_unix_nano: start,
+            observed_timestamp_unix_nano: start + 1000,
+            severity: LogSeverity::Error,
+            severity_text: "ERROR".to_string(),
+            body: "Failed to connect to database: Connection refused".to_string(),
+            service_name: "user-service".to_string(),
+            trace_id: Some(trace_id.clone()),
+            span_id: Some(span_id.clone()),
+            attributes: vec![
+                LogAttribute {
+                    key: "error.type".to_string(),
+                    value: "ConnectionError".to_string(),
+                },
+                LogAttribute {
+                    key: "error.message".to_string(),
+                    value: "Connection refused".to_string(),
+                },
+                LogAttribute {
+                    key: "db.host".to_string(),
+                    value: "db.internal:5432".to_string(),
+                },
+            ],
+            resource_attributes: vec![LogAttribute {
+                key: "service.name".to_string(),
+                value: "user-service".to_string(),
+            }],
+        },
+        LogRecord {
+            id: generate_log_id(),
+            timestamp_unix_nano: start + ms_to_nanos(100),
+            observed_timestamp_unix_nano: start + ms_to_nanos(100) + 1000,
+            severity: LogSeverity::Warn,
+            severity_text: "WARN".to_string(),
+            body: "Retrying database connection (attempt 2/3)".to_string(),
+            service_name: "user-service".to_string(),
+            trace_id: Some(trace_id.clone()),
+            span_id: Some(span_id.clone()),
+            attributes: vec![
+                LogAttribute {
+                    key: "retry.attempt".to_string(),
+                    value: "2".to_string(),
+                },
+                LogAttribute {
+                    key: "retry.max".to_string(),
+                    value: "3".to_string(),
+                },
+            ],
+            resource_attributes: vec![LogAttribute {
+                key: "service.name".to_string(),
+                value: "user-service".to_string(),
+            }],
+        },
+        LogRecord {
+            id: generate_log_id(),
+            timestamp_unix_nano: start + ms_to_nanos(300),
+            observed_timestamp_unix_nano: start + ms_to_nanos(300) + 1000,
+            severity: LogSeverity::Fatal,
+            severity_text: "FATAL".to_string(),
+            body: "Database connection failed after all retries, service unhealthy".to_string(),
+            service_name: "user-service".to_string(),
+            trace_id: Some(trace_id),
+            span_id: Some(span_id),
+            attributes: vec![
+                LogAttribute {
+                    key: "error.fatal".to_string(),
+                    value: "true".to_string(),
+                },
+                LogAttribute {
+                    key: "service.status".to_string(),
+                    value: "unhealthy".to_string(),
+                },
+            ],
+            resource_attributes: vec![LogAttribute {
+                key: "service.name".to_string(),
+                value: "user-service".to_string(),
+            }],
+        },
+    ]
+}
+
+/// Authentication logs
+fn generate_auth_logs() -> Vec<LogRecord> {
+    let trace_id = generate_trace_id();
+    let span_id = generate_span_id();
+    let start = now_nanos();
+    let mut rng = rand::rng();
+
+    let success = rng.random_bool(0.8);
+    let user_id = format!("usr_{}", rng.random_range(10000..99999));
+
+    if success {
+        vec![
+            LogRecord {
+                id: generate_log_id(),
+                timestamp_unix_nano: start,
+                observed_timestamp_unix_nano: start + 1000,
+                severity: LogSeverity::Info,
+                severity_text: "INFO".to_string(),
+                body: format!("Authentication successful for user {}", user_id),
+                service_name: "auth-service".to_string(),
+                trace_id: Some(trace_id.clone()),
+                span_id: Some(span_id.clone()),
+                attributes: vec![
+                    LogAttribute {
+                        key: "auth.user_id".to_string(),
+                        value: user_id.clone(),
+                    },
+                    LogAttribute {
+                        key: "auth.method".to_string(),
+                        value: "JWT".to_string(),
+                    },
+                    LogAttribute {
+                        key: "auth.success".to_string(),
+                        value: "true".to_string(),
+                    },
+                ],
+                resource_attributes: vec![LogAttribute {
+                    key: "service.name".to_string(),
+                    value: "auth-service".to_string(),
+                }],
+            },
+            LogRecord {
+                id: generate_log_id(),
+                timestamp_unix_nano: start + ms_to_nanos(5),
+                observed_timestamp_unix_nano: start + ms_to_nanos(5) + 1000,
+                severity: LogSeverity::Debug,
+                severity_text: "DEBUG".to_string(),
+                body: "Token claims validated successfully".to_string(),
+                service_name: "auth-service".to_string(),
+                trace_id: Some(trace_id),
+                span_id: Some(span_id),
+                attributes: vec![
+                    LogAttribute {
+                        key: "token.exp".to_string(),
+                        value: "2024-12-31T23:59:59Z".to_string(),
+                    },
+                    LogAttribute {
+                        key: "token.iss".to_string(),
+                        value: "auth.example.com".to_string(),
+                    },
+                ],
+                resource_attributes: vec![LogAttribute {
+                    key: "service.name".to_string(),
+                    value: "auth-service".to_string(),
+                }],
+            },
+        ]
+    } else {
+        vec![LogRecord {
+            id: generate_log_id(),
+            timestamp_unix_nano: start,
+            observed_timestamp_unix_nano: start + 1000,
+            severity: LogSeverity::Warn,
+            severity_text: "WARN".to_string(),
+            body: "Authentication failed: Invalid credentials".to_string(),
+            service_name: "auth-service".to_string(),
+            trace_id: Some(trace_id),
+            span_id: Some(span_id),
+            attributes: vec![
+                LogAttribute {
+                    key: "auth.user_id".to_string(),
+                    value: user_id,
+                },
+                LogAttribute {
+                    key: "auth.failure_reason".to_string(),
+                    value: "invalid_credentials".to_string(),
+                },
+                LogAttribute {
+                    key: "auth.success".to_string(),
+                    value: "false".to_string(),
+                },
+            ],
+            resource_attributes: vec![LogAttribute {
+                key: "service.name".to_string(),
+                value: "auth-service".to_string(),
+            }],
+        }]
+    }
+}
+
+/// Cache operation logs
+fn generate_cache_logs() -> Vec<LogRecord> {
+    let trace_id = generate_trace_id();
+    let span_id = generate_span_id();
+    let start = now_nanos();
+    let mut rng = rand::rng();
+
+    let cache_hit = rng.random_bool(0.7);
+    let cache_key = format!("user:{}", rng.random_range(1000..9999));
+
+    if cache_hit {
+        vec![LogRecord {
+            id: generate_log_id(),
+            timestamp_unix_nano: start,
+            observed_timestamp_unix_nano: start + 1000,
+            severity: LogSeverity::Debug,
+            severity_text: "DEBUG".to_string(),
+            body: format!("Cache HIT for key: {}", cache_key),
+            service_name: "cache-service".to_string(),
+            trace_id: Some(trace_id),
+            span_id: Some(span_id),
+            attributes: vec![
+                LogAttribute {
+                    key: "cache.hit".to_string(),
+                    value: "true".to_string(),
+                },
+                LogAttribute {
+                    key: "cache.key".to_string(),
+                    value: cache_key,
+                },
+                LogAttribute {
+                    key: "cache.ttl_remaining_s".to_string(),
+                    value: rng.random_range(60..3600).to_string(),
+                },
+            ],
+            resource_attributes: vec![LogAttribute {
+                key: "service.name".to_string(),
+                value: "cache-service".to_string(),
+            }],
+        }]
+    } else {
+        vec![
+            LogRecord {
+                id: generate_log_id(),
+                timestamp_unix_nano: start,
+                observed_timestamp_unix_nano: start + 1000,
+                severity: LogSeverity::Debug,
+                severity_text: "DEBUG".to_string(),
+                body: format!("Cache MISS for key: {}", cache_key),
+                service_name: "cache-service".to_string(),
+                trace_id: Some(trace_id.clone()),
+                span_id: Some(span_id.clone()),
+                attributes: vec![
+                    LogAttribute {
+                        key: "cache.hit".to_string(),
+                        value: "false".to_string(),
+                    },
+                    LogAttribute {
+                        key: "cache.key".to_string(),
+                        value: cache_key.clone(),
+                    },
+                ],
+                resource_attributes: vec![LogAttribute {
+                    key: "service.name".to_string(),
+                    value: "cache-service".to_string(),
+                }],
+            },
+            LogRecord {
+                id: generate_log_id(),
+                timestamp_unix_nano: start + ms_to_nanos(50),
+                observed_timestamp_unix_nano: start + ms_to_nanos(50) + 1000,
+                severity: LogSeverity::Debug,
+                severity_text: "DEBUG".to_string(),
+                body: format!("Cache SET for key: {} with TTL 3600s", cache_key),
+                service_name: "cache-service".to_string(),
+                trace_id: Some(trace_id),
+                span_id: Some(span_id),
+                attributes: vec![
+                    LogAttribute {
+                        key: "cache.operation".to_string(),
+                        value: "SET".to_string(),
+                    },
+                    LogAttribute {
+                        key: "cache.key".to_string(),
+                        value: cache_key,
+                    },
+                    LogAttribute {
+                        key: "cache.ttl_s".to_string(),
+                        value: "3600".to_string(),
+                    },
+                ],
+                resource_attributes: vec![LogAttribute {
+                    key: "service.name".to_string(),
+                    value: "cache-service".to_string(),
+                }],
+            },
+        ]
+    }
+}
+
+/// Message queue logs
+fn generate_queue_logs() -> Vec<LogRecord> {
+    let trace_id = generate_trace_id();
+    let span_id = generate_span_id();
+    let start = now_nanos();
+    let mut rng = rand::rng();
+
+    let message_id = format!("msg_{}", generate_span_id());
+    let queue_name = ["orders", "notifications", "events", "analytics"][rng.random_range(0..4)];
+
+    vec![
+        LogRecord {
+            id: generate_log_id(),
+            timestamp_unix_nano: start,
+            observed_timestamp_unix_nano: start + 1000,
+            severity: LogSeverity::Info,
+            severity_text: "INFO".to_string(),
+            body: format!("Published message {} to queue {}", message_id, queue_name),
+            service_name: "message-broker".to_string(),
+            trace_id: Some(trace_id.clone()),
+            span_id: Some(span_id.clone()),
+            attributes: vec![
+                LogAttribute {
+                    key: "messaging.message_id".to_string(),
+                    value: message_id.clone(),
+                },
+                LogAttribute {
+                    key: "messaging.destination".to_string(),
+                    value: queue_name.to_string(),
+                },
+                LogAttribute {
+                    key: "messaging.system".to_string(),
+                    value: "rabbitmq".to_string(),
+                },
+            ],
+            resource_attributes: vec![LogAttribute {
+                key: "service.name".to_string(),
+                value: "message-broker".to_string(),
+            }],
+        },
+        LogRecord {
+            id: generate_log_id(),
+            timestamp_unix_nano: start + ms_to_nanos(15),
+            observed_timestamp_unix_nano: start + ms_to_nanos(15) + 1000,
+            severity: LogSeverity::Info,
+            severity_text: "INFO".to_string(),
+            body: format!("Message {} consumed from queue {}", message_id, queue_name),
+            service_name: "worker-service".to_string(),
+            trace_id: Some(trace_id),
+            span_id: Some(span_id),
+            attributes: vec![
+                LogAttribute {
+                    key: "messaging.message_id".to_string(),
+                    value: message_id,
+                },
+                LogAttribute {
+                    key: "messaging.operation".to_string(),
+                    value: "receive".to_string(),
+                },
+                LogAttribute {
+                    key: "messaging.consumer_id".to_string(),
+                    value: format!("consumer_{}", rng.random_range(1..10)),
+                },
+            ],
+            resource_attributes: vec![LogAttribute {
+                key: "service.name".to_string(),
+                value: "worker-service".to_string(),
+            }],
+        },
+    ]
+}
+
+/// Service startup logs
+fn generate_startup_logs() -> Vec<LogRecord> {
+    let start = now_nanos();
+    let services = ["api-gateway", "user-service", "auth-service", "cache-service"];
+    let mut rng = rand::rng();
+    let service = services[rng.random_range(0..services.len())];
+
+    vec![
+        LogRecord {
+            id: generate_log_id(),
+            timestamp_unix_nano: start,
+            observed_timestamp_unix_nano: start + 1000,
+            severity: LogSeverity::Info,
+            severity_text: "INFO".to_string(),
+            body: format!("Starting {} v1.2.3", service),
+            service_name: service.to_string(),
+            trace_id: None,
+            span_id: None,
+            attributes: vec![
+                LogAttribute {
+                    key: "service.version".to_string(),
+                    value: "1.2.3".to_string(),
+                },
+                LogAttribute {
+                    key: "environment".to_string(),
+                    value: "production".to_string(),
+                },
+            ],
+            resource_attributes: vec![LogAttribute {
+                key: "service.name".to_string(),
+                value: service.to_string(),
+            }],
+        },
+        LogRecord {
+            id: generate_log_id(),
+            timestamp_unix_nano: start + ms_to_nanos(500),
+            observed_timestamp_unix_nano: start + ms_to_nanos(500) + 1000,
+            severity: LogSeverity::Info,
+            severity_text: "INFO".to_string(),
+            body: "Database connection pool initialized".to_string(),
+            service_name: service.to_string(),
+            trace_id: None,
+            span_id: None,
+            attributes: vec![
+                LogAttribute {
+                    key: "pool.size".to_string(),
+                    value: "10".to_string(),
+                },
+                LogAttribute {
+                    key: "pool.max".to_string(),
+                    value: "50".to_string(),
+                },
+            ],
+            resource_attributes: vec![LogAttribute {
+                key: "service.name".to_string(),
+                value: service.to_string(),
+            }],
+        },
+        LogRecord {
+            id: generate_log_id(),
+            timestamp_unix_nano: start + ms_to_nanos(1200),
+            observed_timestamp_unix_nano: start + ms_to_nanos(1200) + 1000,
+            severity: LogSeverity::Info,
+            severity_text: "INFO".to_string(),
+            body: format!("{} started successfully, listening on :8080", service),
+            service_name: service.to_string(),
+            trace_id: None,
+            span_id: None,
+            attributes: vec![
+                LogAttribute {
+                    key: "server.port".to_string(),
+                    value: "8080".to_string(),
+                },
+                LogAttribute {
+                    key: "startup.duration_ms".to_string(),
+                    value: "1200".to_string(),
+                },
+            ],
+            resource_attributes: vec![LogAttribute {
+                key: "service.name".to_string(),
+                value: service.to_string(),
+            }],
+        },
+    ]
+}
+
+/// HTTP access logs
+fn generate_http_logs() -> Vec<LogRecord> {
+    let start = now_nanos();
+    let mut rng = rand::rng();
+
+    let methods = ["GET", "POST", "PUT", "DELETE"];
+    let paths = [
+        "/api/users",
+        "/api/orders",
+        "/api/products",
+        "/health",
+        "/metrics",
+    ];
+    let status_codes = [200, 201, 204, 400, 401, 404, 500];
+    let method = methods[rng.random_range(0..methods.len())];
+    let path = paths[rng.random_range(0..paths.len())];
+    let status = status_codes[rng.random_range(0..status_codes.len())];
+    let duration = rng.random_range(5..500);
+
+    let severity = if status >= 500 {
+        LogSeverity::Error
+    } else if status >= 400 {
+        LogSeverity::Warn
+    } else {
+        LogSeverity::Info
+    };
+
+    vec![LogRecord {
+        id: generate_log_id(),
+        timestamp_unix_nano: start,
+        observed_timestamp_unix_nano: start + 1000,
+        severity,
+        severity_text: severity.as_str().to_string(),
+        body: format!(
+            "{} {} {} {}ms",
+            method, path, status, duration
+        ),
+        service_name: "api-gateway".to_string(),
+        trace_id: Some(generate_trace_id()),
+        span_id: Some(generate_span_id()),
+        attributes: vec![
+            LogAttribute {
+                key: "http.method".to_string(),
+                value: method.to_string(),
+            },
+            LogAttribute {
+                key: "http.path".to_string(),
+                value: path.to_string(),
+            },
+            LogAttribute {
+                key: "http.status_code".to_string(),
+                value: status.to_string(),
+            },
+            LogAttribute {
+                key: "http.duration_ms".to_string(),
+                value: duration.to_string(),
+            },
+            LogAttribute {
+                key: "http.client_ip".to_string(),
+                value: format!("192.168.1.{}", rng.random_range(1..255)),
+            },
+        ],
+        resource_attributes: vec![LogAttribute {
+            key: "service.name".to_string(),
+            value: "api-gateway".to_string(),
+        }],
+    }]
+}
+
+/// Debug/trace level logs
+fn generate_debug_logs() -> Vec<LogRecord> {
+    let trace_id = generate_trace_id();
+    let span_id = generate_span_id();
+    let start = now_nanos();
+
+    vec![
+        LogRecord {
+            id: generate_log_id(),
+            timestamp_unix_nano: start,
+            observed_timestamp_unix_nano: start + 1000,
+            severity: LogSeverity::Trace,
+            severity_text: "TRACE".to_string(),
+            body: "Entering function processRequest".to_string(),
+            service_name: "user-service".to_string(),
+            trace_id: Some(trace_id.clone()),
+            span_id: Some(span_id.clone()),
+            attributes: vec![
+                LogAttribute {
+                    key: "code.function".to_string(),
+                    value: "processRequest".to_string(),
+                },
+                LogAttribute {
+                    key: "code.filepath".to_string(),
+                    value: "src/handlers/user.rs".to_string(),
+                },
+                LogAttribute {
+                    key: "code.lineno".to_string(),
+                    value: "42".to_string(),
+                },
+            ],
+            resource_attributes: vec![LogAttribute {
+                key: "service.name".to_string(),
+                value: "user-service".to_string(),
+            }],
+        },
+        LogRecord {
+            id: generate_log_id(),
+            timestamp_unix_nano: start + ms_to_nanos(1),
+            observed_timestamp_unix_nano: start + ms_to_nanos(1) + 1000,
+            severity: LogSeverity::Debug,
+            severity_text: "DEBUG".to_string(),
+            body: "Request payload validated successfully".to_string(),
+            service_name: "user-service".to_string(),
+            trace_id: Some(trace_id.clone()),
+            span_id: Some(span_id.clone()),
+            attributes: vec![LogAttribute {
+                key: "validation.result".to_string(),
+                value: "success".to_string(),
+            }],
+            resource_attributes: vec![LogAttribute {
+                key: "service.name".to_string(),
+                value: "user-service".to_string(),
+            }],
+        },
+        LogRecord {
+            id: generate_log_id(),
+            timestamp_unix_nano: start + ms_to_nanos(10),
+            observed_timestamp_unix_nano: start + ms_to_nanos(10) + 1000,
+            severity: LogSeverity::Trace,
+            severity_text: "TRACE".to_string(),
+            body: "Exiting function processRequest".to_string(),
+            service_name: "user-service".to_string(),
+            trace_id: Some(trace_id),
+            span_id: Some(span_id),
+            attributes: vec![
+                LogAttribute {
+                    key: "code.function".to_string(),
+                    value: "processRequest".to_string(),
+                },
+                LogAttribute {
+                    key: "function.duration_us".to_string(),
+                    value: "10000".to_string(),
+                },
+            ],
+            resource_attributes: vec![LogAttribute {
+                key: "service.name".to_string(),
+                value: "user-service".to_string(),
+            }],
+        },
+    ]
+}
+
+/// Mixed severity logs
+fn generate_mixed_severity_logs() -> Vec<LogRecord> {
+    let start = now_nanos();
+    let mut rng = rand::rng();
+
+    let severities = [
+        (LogSeverity::Trace, "TRACE", "Processing batch item 1 of 100"),
+        (LogSeverity::Debug, "DEBUG", "Loaded configuration from environment"),
+        (LogSeverity::Info, "INFO", "Scheduled task completed successfully"),
+        (LogSeverity::Warn, "WARN", "High memory usage detected: 85%"),
+        (LogSeverity::Error, "ERROR", "Failed to send email notification"),
+    ];
+
+    severities
+        .iter()
+        .enumerate()
+        .map(|(i, (severity, severity_text, body))| LogRecord {
+            id: generate_log_id(),
+            timestamp_unix_nano: start + ms_to_nanos(i as u64 * 100),
+            observed_timestamp_unix_nano: start + ms_to_nanos(i as u64 * 100) + 1000,
+            severity: *severity,
+            severity_text: severity_text.to_string(),
+            body: body.to_string(),
+            service_name: "worker-service".to_string(),
+            trace_id: if rng.random_bool(0.5) {
+                Some(generate_trace_id())
+            } else {
+                None
+            },
+            span_id: None,
+            attributes: vec![LogAttribute {
+                key: "worker.id".to_string(),
+                value: format!("worker-{}", rng.random_range(1..10)),
+            }],
+            resource_attributes: vec![LogAttribute {
+                key: "service.name".to_string(),
+                value: "worker-service".to_string(),
+            }],
+        })
+        .collect()
 }

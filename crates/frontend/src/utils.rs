@@ -5,6 +5,12 @@ pub fn format_relative_time(timestamp_ns: u64) -> String {
     let now_ms = js_sys::Date::now() as u64;
     let timestamp_ms = timestamp_ns / 1_000_000;
 
+    // If timestamp seems invalid (before year 2000), return unknown
+    // Year 2000 in ms = 946684800000
+    if timestamp_ms < 946_684_800_000 {
+        return "-".to_string();
+    }
+
     if timestamp_ms > now_ms {
         return "just now".to_string();
     }
@@ -26,6 +32,38 @@ pub fn format_relative_time(timestamp_ns: u64) -> String {
     } else {
         format!("{}d ago", diff_days)
     }
+}
+
+/// Get the best available timestamp from a log record (primary or observed)
+pub fn get_log_timestamp(timestamp_unix_nano: u64, observed_timestamp_unix_nano: u64) -> u64 {
+    // If primary timestamp is valid (after year 2000), use it
+    // Year 2000 in nanoseconds = 946684800000000000
+    if timestamp_unix_nano >= 946_684_800_000_000_000 {
+        timestamp_unix_nano
+    } else if observed_timestamp_unix_nano >= 946_684_800_000_000_000 {
+        observed_timestamp_unix_nano
+    } else {
+        // Fallback to current time if both are invalid
+        (js_sys::Date::now() as u64) * 1_000_000
+    }
+}
+
+pub fn format_timestamp(timestamp_ns: u64) -> String {
+    let date = js_sys::Date::new_0();
+    date.set_time((timestamp_ns / 1_000_000) as f64);
+    
+    let year = date.get_full_year();
+    let month = date.get_month() + 1;
+    let day = date.get_date();
+    let hours = date.get_hours();
+    let minutes = date.get_minutes();
+    let seconds = date.get_seconds();
+    let ms = date.get_milliseconds();
+    
+    format!(
+        "{:04}-{:02}-{:02} {:02}:{:02}:{:02}.{:03}",
+        year, month, day, hours, minutes, seconds, ms
+    )
 }
 
 pub fn format_duration(ms: f64) -> String {
